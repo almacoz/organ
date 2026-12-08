@@ -243,19 +243,33 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 | `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
+| `install-mcp [--client claude\|cursor] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop or Cursor's MCP config using the current Python and absolute paths — preserves existing servers. |
 
 ---
 
 ## Connect your agent (MCP)
 
-Use absolute paths. Run `python cli.py sync` at least once first (or point `--db` at `demo/demo.rl`).
+Run `python cli.py sync` at least once first (or point `--db` at `demo/demo.rl`).
+
+**One-command setup (Claude Desktop & Cursor)**
+```bash
+# Claude Desktop (your real history):
+python cli.py install-mcp --client claude
+
+# Or try it on the demo store and record a trace for `view --agent-trace`:
+python cli.py --db demo/demo.rl install-mcp --client claude --trace /tmp/organ_trace.jsonl
+
+# Cursor:
+python cli.py install-mcp --client cursor
+```
+Then restart Claude Desktop / Cursor. Pass `--uninstall` to remove it cleanly; any other MCP servers in the file are preserved.
 
 **Claude Code**
 ```bash
 claude mcp add organ -- /abs/path/.venv/bin/python /abs/path/organ/cli.py mcp
 ```
 
-**Claude Desktop** — `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`):
+**Manual JSON** — `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`) or `~/.cursor/mcp.json`:
 ```json
 {
   "mcpServers": {

@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 
 from db import GraphLockedError, GraphNotFoundError, open_graph
 
@@ -258,6 +259,94 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp_config_path(client: str) -> Path:
+    home = Path.home()
+    if client == "cursor":
+        return home / ".cursor" / "mcp.json"
+    # Claude Desktop
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    if sys.platform.startswith("win"):
+        appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+        return appdata / "Claude" / "claude_desktop_config.json"
+    return Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")) / "Claude" / "claude_desktop_config.json"
+
+
+def install_mcp_config(
+    client: str = "claude",
+    *,
+    name: str = "organ",
+    db_path: str | None = None,
+    read_only: bool = False,
+    trace: str | None = None,
+    config_path: str | Path | None = None,
+    uninstall: bool = False,
+) -> tuple[Path, dict]:
+    """Add (or remove) Organ in Claude Desktop / Cursor MCP config without touching other servers."""
+    cfg_path = Path(config_path).expanduser() if config_path else _mcp_config_path(client)
+    data: dict = {}
+    if cfg_path.exists():
+        raw = cfg_path.read_text(encoding="utf-8").strip()
+        if raw:
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Expected a JSON object in {cfg_path}")
+            data = parsed
+
+    servers = data.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"Expected 'mcpServers' to be a JSON object in {cfg_path}")
+
+    if uninstall:
+        removed = servers.pop(name, None)
+        if cfg_path.exists():
+            cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return cfg_path, {"removed": bool(removed), "name": name}
+
+    cli_file = str(Path(__file__).resolve())
+    args: list[str] = [cli_file]
+    if db_path:
+        args.extend(["--db", str(Path(db_path).expanduser().resolve())])
+    args.append("mcp")
+    if read_only:
+        args.append("--read-only")
+    if trace:
+        args.extend(["--trace", str(Path(trace).expanduser().resolve())])
+
+    entry = {"command": sys.executable, "args": args}
+    servers[name] = entry
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return cfg_path, entry
+
+
+def cmd_install_mcp(args: argparse.Namespace) -> int:
+    try:
+        cfg_path, info = install_mcp_config(
+            args.client,
+            name=args.name,
+            db_path=args.db,
+            read_only=args.read_only,
+            trace=args.trace,
+            config_path=args.config,
+            uninstall=args.uninstall,
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    label = "Claude Desktop" if args.client == "claude" else "Cursor"
+    if args.uninstall:
+        status = "Removed" if info["removed"] else "Not found"
+        print(f"{status} '{args.name}' in {cfg_path}")
+    else:
+        print(f"Configured '{args.name}' for {label} in {cfg_path}")
+        print(f"  command : {info['command']}")
+        print(f"  args    : {' '.join(info['args'])}")
+        print(f"\nRestart {label} to load the Organ MCP tools.")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     if args.db:                              # the server reads the path from the environment
         os.environ["BROWSERGRAPH_DB"] = args.db
@@ -431,6 +520,16 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--read-only", action="store_true", help="do not expose the annotation (write) tools")
     m.add_argument("--trace", help="append every tool call and result to this JSONL file (local only)")
     m.set_defaults(func=cmd_mcp)
+
+    im = sub.add_parser("install-mcp", help="auto-register Organ in Claude Desktop or Cursor MCP config")
+    im.add_argument("--client", choices=["claude", "cursor"], default="claude",
+                    help="target MCP client (default: claude)")
+    im.add_argument("--name", default="organ", help="server name in mcpServers (default: organ)")
+    im.add_argument("--read-only", action="store_true", help="register in read-only mode")
+    im.add_argument("--trace", help="record every tool call to this JSONL file (for `view --agent-trace`)")
+    im.add_argument("--config", help="custom path to config JSON (overrides default client location)")
+    im.add_argument("--uninstall", action="store_true", help="remove Organ from the client config")
+    im.set_defaults(func=cmd_install_mcp)
     return p
 
 

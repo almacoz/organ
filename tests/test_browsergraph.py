@@ -423,3 +423,29 @@ def test_nudge_cap_digest_and_archive(writable):
         assert loops_now["archived"] == 0 and all("post-old" not in x["url"] for x in loops_now["loops"])
         assert any(x["status"] == "archived" for x in g.open_loops(include_done=True, now=now)["loops"])
     assert loops.lang_of("es_419") == "es" and loops.lang_of("fr") == "en"
+
+
+def test_install_mcp_config(tmp_path):
+    import json
+    from cli import install_mcp_config
+
+    cfg = tmp_path / "claude_desktop_config.json"
+    cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "echo"}}}), encoding="utf-8")
+
+    out_path, entry = install_mcp_config(
+        "claude",
+        db_path=str(tmp_path / "demo.rl"),
+        trace=str(tmp_path / "trace.jsonl"),
+        read_only=True,
+        config_path=cfg,
+    )
+    assert out_path == cfg
+    saved = json.loads(cfg.read_text(encoding="utf-8"))
+    assert "other" in saved["mcpServers"]
+    assert saved["mcpServers"]["organ"] == entry
+    assert "--db" in entry["args"] and "--read-only" in entry["args"] and "--trace" in entry["args"]
+
+    _, rem = install_mcp_config("claude", config_path=cfg, uninstall=True)
+    assert rem["removed"] is True
+    after = json.loads(cfg.read_text(encoding="utf-8"))
+    assert "organ" not in after["mcpServers"] and "other" in after["mcpServers"]
