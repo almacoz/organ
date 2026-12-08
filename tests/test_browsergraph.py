@@ -491,3 +491,45 @@ def test_privacy_firewall_blocks_and_sanitizes(tmp_path):
     assert clean["blocked_page"]["title"] == privacy.REDACTED_BLOCKED
     assert clean["blocked_page"]["url"] == privacy.REDACTED_BLOCKED
     assert clean["safe_page"]["title"] == "Relate docs"
+
+
+def test_install_mcp_codex_toml(tmp_path):
+    from cli import install_mcp_config
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('model = "o3"\n\n[mcp_servers.other]\ncommand = "echo"\nargs = ["hi"]\n', encoding="utf-8")
+
+    _, entry = install_mcp_config("codex", db_path=str(tmp_path / "demo.rl"), config_path=cfg)
+    text = cfg.read_text(encoding="utf-8")
+    assert 'model = "o3"' in text and "[mcp_servers.other]" in text and "[mcp_servers.organ]" in text
+    assert entry["command"] in text
+
+    _, rem = install_mcp_config("codex", config_path=cfg, uninstall=True)
+    assert rem["removed"] is True
+    after = cfg.read_text(encoding="utf-8")
+    assert "[mcp_servers.organ]" not in after and "[mcp_servers.other]" in after and 'model = "o3"' in after
+
+
+def test_ollama_agent_tool_loop(writable, tmp_path):
+    import ollama_agent
+
+    trace_file = tmp_path / "ollama_trace.jsonl"
+    turns = iter([
+        {"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "find_file_origin", "arguments": {"filename_query": "invoice"}}}
+        ]}},
+        {"message": {"role": "assistant", "content": "Found invoice-8841.pdf from Acme Billing."}},
+    ])
+
+    called = []
+    reply = ollama_agent.run_turn(
+        [],
+        "Where did invoice come from?",
+        db_path=str(writable),
+        trace_path=str(trace_file),
+        on_tool=lambda n, a: called.append(n),
+        chat_fn=lambda *a, **kw: next(turns),
+    )
+    assert "invoice-8841.pdf" in reply
+    assert called == ["find_file_origin"]
+    assert trace_file.is_file() and "find_file_origin" in trace_file.read_text(encoding="utf-8")

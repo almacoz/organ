@@ -263,6 +263,8 @@ def _mcp_config_path(client: str) -> Path:
     home = Path.home()
     if client == "cursor":
         return home / ".cursor" / "mcp.json"
+    if client == "codex":
+        return home / ".codex" / "config.toml"
     # Claude Desktop
     if sys.platform == "darwin":
         return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
@@ -270,6 +272,33 @@ def _mcp_config_path(client: str) -> Path:
         appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
         return appdata / "Claude" / "claude_desktop_config.json"
     return Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")) / "Claude" / "claude_desktop_config.json"
+
+
+def _toml_str(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def _update_codex_toml(cfg_path: Path, name: str, entry: dict | None) -> bool:
+    """Add, update, or remove [mcp_servers.<name>] in ~/.codex/config.toml preserving other sections."""
+    import re
+
+    existing = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+    header = f"[mcp_servers.{name}]"
+    pattern = re.compile(rf"(?ms)^\[mcp_servers\.{re.escape(name)}\]\s*\n(?:(?!^\[).*\n?)*")
+    had_section = bool(pattern.search(existing))
+    cleaned = pattern.sub("", existing).rstrip()
+
+    if entry is None:
+        if cfg_path.exists():
+            cfg_path.write_text((cleaned + "\n") if cleaned else "", encoding="utf-8")
+        return had_section
+
+    args_toml = ", ".join(_toml_str(a) for a in entry["args"])
+    block = f"{header}\ncommand = {_toml_str(entry['command'])}\nargs = [{args_toml}]\n"
+    new_text = (cleaned + "\n\n" + block) if cleaned else block
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(new_text, encoding="utf-8")
+    return True
 
 
 def install_mcp_config(
@@ -282,8 +311,27 @@ def install_mcp_config(
     config_path: str | Path | None = None,
     uninstall: bool = False,
 ) -> tuple[Path, dict]:
-    """Add (or remove) Organ in Claude Desktop / Cursor MCP config without touching other servers."""
+    """Add (or remove) Organ in Claude Desktop / Cursor / Codex CLI MCP config without touching other servers."""
     cfg_path = Path(config_path).expanduser() if config_path else _mcp_config_path(client)
+
+    cli_file = str(Path(__file__).resolve())
+    args: list[str] = [cli_file]
+    if db_path:
+        args.extend(["--db", str(Path(db_path).expanduser().resolve())])
+    args.append("mcp")
+    if read_only:
+        args.append("--read-only")
+    if trace:
+        args.extend(["--trace", str(Path(trace).expanduser().resolve())])
+    entry = {"command": sys.executable, "args": args}
+
+    if client == "codex":
+        if uninstall:
+            removed = _update_codex_toml(cfg_path, name, None)
+            return cfg_path, {"removed": removed, "name": name}
+        _update_codex_toml(cfg_path, name, entry)
+        return cfg_path, entry
+
     data: dict = {}
     if cfg_path.exists():
         raw = cfg_path.read_text(encoding="utf-8").strip()
@@ -303,17 +351,6 @@ def install_mcp_config(
             cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return cfg_path, {"removed": bool(removed), "name": name}
 
-    cli_file = str(Path(__file__).resolve())
-    args: list[str] = [cli_file]
-    if db_path:
-        args.extend(["--db", str(Path(db_path).expanduser().resolve())])
-    args.append("mcp")
-    if read_only:
-        args.append("--read-only")
-    if trace:
-        args.extend(["--trace", str(Path(trace).expanduser().resolve())])
-
-    entry = {"command": sys.executable, "args": args}
     servers[name] = entry
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     cfg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -370,7 +407,7 @@ def cmd_install_mcp(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    label = "Claude Desktop" if args.client == "claude" else "Cursor"
+    label = {"claude": "Claude Desktop", "cursor": "Cursor", "codex": "Codex CLI"}[args.client]
     if args.uninstall:
         status = "Removed" if info["removed"] else "Not found"
         print(f"{status} '{args.name}' in {cfg_path}")
@@ -380,6 +417,54 @@ def cmd_install_mcp(args: argparse.Namespace) -> int:
         print(f"  args    : {' '.join(info['args'])}")
         print(f"\nRestart {label} to load the Organ MCP tools.")
     return 0
+
+
+def cmd_chat(args: argparse.Namespace) -> int:
+    from ollama_agent import run_turn
+
+    trace = os.path.abspath(os.path.expanduser(args.trace)) if args.trace else None
+    messages: list[dict] = []
+
+    def show_tool(name: str, tool_args: dict) -> None:
+        brief = ", ".join(f"{k}={v!r}" for k, v in tool_args.items())
+        print(f"  → {name}({brief})", file=sys.stderr)
+
+    if args.ask:
+        try:
+            reply = run_turn(
+                messages, " ".join(args.ask),
+                model=args.model, host=args.host,
+                db_path=args.db, read_only=args.read_only, trace_path=trace,
+                on_tool=show_tool,
+            )
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(reply)
+        return 0
+
+    print(f"Organ local chat · Ollama ({args.model} @ {args.host}) · type 'exit' to quit")
+    while True:
+        try:
+            user_text = input("\nYou: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+        if not user_text:
+            continue
+        if user_text.lower() in ("exit", "quit", "/exit", "/quit"):
+            return 0
+        try:
+            reply = run_turn(
+                messages, user_text,
+                model=args.model, host=args.host,
+                db_path=args.db, read_only=args.read_only, trace_path=trace,
+                on_tool=show_tool,
+            )
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"\nOrgan: {reply}")
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -556,15 +641,25 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--trace", help="append every tool call and result to this JSONL file (local only)")
     m.set_defaults(func=cmd_mcp)
 
-    im = sub.add_parser("install-mcp", help="auto-register Organ in Claude Desktop or Cursor MCP config")
-    im.add_argument("--client", choices=["claude", "cursor"], default="claude",
+    im = sub.add_parser("install-mcp", help="auto-register Organ in Claude Desktop, Cursor or Codex CLI")
+    im.add_argument("--client", choices=["claude", "cursor", "codex"], default="claude",
                     help="target MCP client (default: claude)")
-    im.add_argument("--name", default="organ", help="server name in mcpServers (default: organ)")
+    im.add_argument("--name", default="organ", help="server name in config (default: organ)")
     im.add_argument("--read-only", action="store_true", help="register in read-only mode")
     im.add_argument("--trace", help="record every tool call to this JSONL file (for `view --agent-trace`)")
-    im.add_argument("--config", help="custom path to config JSON (overrides default client location)")
+    im.add_argument("--config", help="custom path to config file (overrides default client location)")
     im.add_argument("--uninstall", action="store_true", help="remove Organ from the client config")
     im.set_defaults(func=cmd_install_mcp)
+
+    ch = sub.add_parser("chat", help="100% local chat agent over your graph using Ollama (zero cloud)")
+    ch.add_argument("--model", default=os.environ.get("ORGAN_OLLAMA_MODEL", "qwen2.5:7b"),
+                    help="local Ollama model with tool-calling support (default: qwen2.5:7b)")
+    ch.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
+                    help="Ollama server URL (default: http://127.0.0.1:11434)")
+    ch.add_argument("--read-only", action="store_true", help="disable memory writes (annotate)")
+    ch.add_argument("--trace", help="record tool calls to JSONL for `view --agent-trace`")
+    ch.add_argument("--ask", nargs="+", help="one-shot question (omit for interactive chat)")
+    ch.set_defaults(func=cmd_chat)
 
     pr = sub.add_parser("privacy", help="inspect or edit the privacy firewall (blocked domains, redaction)")
     pr.add_argument("action", choices=["show", "block", "unblock"], nargs="?", default="show")

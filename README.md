@@ -243,7 +243,8 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 | `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
-| `install-mcp [--client claude\|cursor] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop or Cursor's MCP config using the current Python and absolute paths — preserves existing servers. |
+| `install-mcp [--client claude\|cursor\|codex] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop, Cursor or Codex CLI MCP config using the current Python and absolute paths — preserves existing servers. |
+| `chat [--model qwen2.5:7b] [--trace FILE] [--ask "..."]` | 100% local, zero-cloud chat agent powered by Ollama (native tool calling over your graph + privacy firewall + optional `--trace`). |
 | `privacy [show\|block\|unblock] [DOMAINS...]` | Inspect or manage the privacy firewall (blocked domains like banking/mail/WhatsApp, email/secret redaction, home-path masking). |
 
 ---
@@ -252,7 +253,7 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 
 Run `python cli.py sync` at least once first (or point `--db` at `demo/demo.rl`).
 
-**One-command setup (Claude Desktop & Cursor)**
+**One-command setup (Claude Desktop, Cursor & Codex CLI)**
 ```bash
 # Claude Desktop (your real history):
 python cli.py install-mcp --client claude
@@ -260,10 +261,22 @@ python cli.py install-mcp --client claude
 # Or try it on the demo store and record a trace for `view --agent-trace`:
 python cli.py --db demo/demo.rl install-mcp --client claude --trace /tmp/organ_trace.jsonl
 
-# Cursor:
+# Cursor (~/.cursor/mcp.json):
 python cli.py install-mcp --client cursor
+
+# Codex CLI (~/.codex/config.toml):
+python cli.py install-mcp --client codex
 ```
-Then restart Claude Desktop / Cursor. Pass `--uninstall` to remove it cleanly; any other MCP servers in the file are preserved.
+Then restart Claude Desktop / Cursor / Codex. Pass `--uninstall` to remove it cleanly; any other MCP servers in the file are preserved.
+
+**100% local LLM with Ollama (zero cloud, zero API cost)**
+```bash
+# Interactive chat using a local tool-calling model (e.g. qwen2.5:7b or llama3.1):
+python cli.py --db demo/demo.rl chat --model qwen2.5:7b --trace /tmp/ollama_trace.jsonl
+
+# Or one-shot:
+python cli.py --db demo/demo.rl chat --model qwen2.5:7b --ask "Where did invoice-8841.pdf come from?"
+```
 
 **Claude Code**
 ```bash
