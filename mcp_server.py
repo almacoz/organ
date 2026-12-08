@@ -1,0 +1,369 @@
+"""
+mcp_server.py - expose the BrowserGraph database to local AI agents over MCP (stdio).
+
+Works with any MCP client: Claude Desktop, Claude Code, Cursor, ...
+
+Design notes
+  * Two layers. The HISTORY layer (pages, navigations, searches, downloads) is read-only for
+    agents: every read tool, including run_cypher, uses a read-only Relate connection, which
+    Relate itself refuses to write through. The AGENT MEMORY layer (Note / Tag / Project) is the
+    only thing tools can write, through annotate / forget_annotation. Start the server with
+    `--read-only` (or BROWSERGRAPH_READ_ONLY=1) to hide those two tools entirely.
+  * A fresh Relate connection is opened per tool call, so results always reflect the latest
+    `sync`, and `sync` is never blocked by a running server.
+  * stdout belongs to the MCP protocol: this module must never print() to it.
+"""
+from __future__ import annotations
+
+import functools
+import inspect
+import json
+import os
+from typing import Any, Callable
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+from agent_trace import append_call
+from db import GraphLockedError, GraphNotFoundError, open_graph
+
+READ_ONLY_SERVER = os.environ.get("BROWSERGRAPH_READ_ONLY", "").lower() in ("1", "true", "yes")
+#: Optional local JSONL log of every tool call, replayable in the viewer (`view --agent-trace`).
+TRACE_PATH = os.environ.get("BROWSERGRAPH_TRACE", "")
+
+mcp = FastMCP(
+    "browsergraph",
+    instructions=(
+        "A graph of the user's own browsing history: which page led to which page, what they "
+        "searched for, and which page each downloaded file came from - plus a memory layer where "
+        "you can save notes, tags and projects about pages and files.\n"
+        "Pick the tool by question: 'where did I get X?' -> find_file_origin; 'what was I reading "
+        "about X?' -> trace_research_session; 'what did I search for X / where did that search "
+        "lead?' -> find_searches; 'what was I doing yesterday / this morning?' -> "
+        "what_was_i_doing; 'how are A and B related?' -> find_connection; 'which sites do I rely "
+        "on?' -> get_top_connected_domains. For anything else call get_graph_schema, then "
+        "run_cypher (read-only).\n"
+        "When the user tells you why something matters, or you finish reconstructing something "
+        "useful, save it with annotate (note / tags / project) so the next conversation starts "
+        "from it; recall shows what was saved and suggests related items the graph links to. "
+        "Data is local; it is as fresh as the user's last `sync`. Answer with the breadcrumb "
+        "trails, not just URLs."
+    ),
+)
+
+_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+_WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+_DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
+
+
+def _clamp(value: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(value)))
+
+
+def _graph_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Turn 'no database yet' / 'sync in progress' / bad input into a message the agent can relay."""
+    sig = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            result = fn(*args, **kwargs)
+        except (GraphNotFoundError, GraphLockedError, ValueError) as exc:
+            result = {"error": str(exc)}
+        if TRACE_PATH:
+            try:
+                bound = sig.bind_partial(*args, **kwargs)
+                append_call(TRACE_PATH, fn.__name__, dict(bound.arguments), result)
+            except OSError:
+                pass                  # tracing must never break a tool call
+        return result
+    return wrapper
+
+
+# --------------------------------------------------------------------------- #
+# Read tools (history layer)
+# --------------------------------------------------------------------------- #
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def find_file_origin(filename_query: str, limit: int = 3) -> dict[str, Any]:
+    """Find where a downloaded file came from.
+
+    Matches downloaded files whose name or path contains `filename_query` (case-insensitive,
+    e.g. "invoice", ".pdf", "relate-cli"). If no filename matches directly, falls back to
+    graph-context search: files whose download page or earlier pages in the same browsing
+    session match `filename_query` (e.g. searching "neo4j" finds a release archive downloaded
+    three hops after a Neo4j blog post). Walks the navigation graph up to 3 hops BACKWARDS
+    from the page that started the download:
+        Search -[RESULTED_IN]-> Page -[NAVIGATED_TO]-> Page -[DOWNLOADED]-> File
+    Only chains within one browsing session are returned (no stitching of unrelated days).
+
+    Returns, per file: path, mime type, download time, the page it was downloaded from,
+    `trails` (each with a human-readable `breadcrumb` and `searched_for` when the trail started
+    from a web search) and `agent_memory` if notes/tags/projects were saved about it.
+
+    Args:
+        filename_query: part of the file name or path, or words from the pages that led to it.
+        limit: max number of files to return (most recent first, 1-10).
+    """
+    if not filename_query.strip():
+        return {"error": "filename_query must not be empty"}
+    with open_graph(read_only=True) as g:
+        return g.find_file_origin(filename_query, limit=_clamp(limit, 1, 10))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def trace_research_session(keyword: str, limit: int = 5) -> dict[str, Any]:
+    """Reconstruct what the user was browsing around a topic.
+
+    Finds pages whose title or URL contain ALL the words in `keyword` (case-insensitive),
+    most recently visited first. For each page it returns the connected navigation path
+    BEFORE it (`came_from`, up to 3 hops back, with the web search that started it if any),
+    the path AFTER it (`led_to`, up to 3 hops forward), files downloaded from it, and any
+    `agent_memory` saved about it. Paths stay within one browsing session.
+
+    Args:
+        keyword: one or more words, e.g. "graph database" or "invoice".
+        limit: max number of matching pages (1-10).
+    """
+    if not keyword.strip():
+        return {"error": "keyword must not be empty"}
+    with open_graph(read_only=True) as g:
+        return g.trace_research_session(keyword, limit=_clamp(limit, 1, 10))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def find_searches(keyword: str, limit: int = 5) -> dict[str, Any]:
+    """What did the user search for, and where did each search lead?
+
+    Finds web searches (Google/Bing/DuckDuckGo/Brave/omnibox) whose query contains ALL the words
+    in `keyword`, and for each one the pages visited after the results page in the same session
+    (up to 3 hops) and any files downloaded along the way.
+
+    Args:
+        keyword: words from the search query, e.g. "sqlite locked".
+        limit: max number of distinct searches (1-10).
+    """
+    if not keyword.strip():
+        return {"error": "keyword must not be empty"}
+    with open_graph(read_only=True) as g:
+        return g.find_searches(keyword, limit=_clamp(limit, 1, 10))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def what_was_i_doing(start: str = "24h", end: str = "now", limit: int = 10) -> dict[str, Any]:
+    """Summarize browsing in a time window as sessions (a gap of more than 30 min starts a new one).
+
+    For each session: start/end, duration, pages visited, top domains, what was searched,
+    files downloaded, and a one-line `summary` path of the pages in order.
+
+    Args:
+        start: ISO-8601 date or datetime in the user's local time ("2026-12-07", "2026-12-07T14:00"),
+               "today", "yesterday", or a relative amount like "24h", "3d", "1w". Default: 24h ago.
+        end: same formats. Default: "now".
+        limit: most recent N sessions to return (1-30).
+    """
+    with open_graph(read_only=True) as g:
+        return g.timeline(start, end, limit=_clamp(limit, 1, 30))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def find_connection(a: str, b: str, max_hops: int = 6) -> dict[str, Any]:
+    """How are two things in the user's browsing related?
+
+    Resolves `a` and `b` (each a URL, file name, page-title words or search term) and returns the
+    shortest chain of navigations, downloads and searches linking them, in either direction,
+    with a `breadcrumb` (→ forward, ← backward), timestamps per step, and whether the chain
+    happened within one session or spans several. Also returns the next-best candidates for
+    each end, so you can retry with a more precise reference if the wrong node was picked.
+
+    Args:
+        a: first thing, e.g. "hnsw index paper" or "invoice-8841.pdf".
+        b: second thing, e.g. "tiny-hnsw" or "https://billing.acme.io/".
+        max_hops: maximum chain length (1-10).
+    """
+    if not a.strip() or not b.strip():
+        return {"error": "a and b must not be empty"}
+    with open_graph(read_only=True) as g:
+        return g.find_connection(a, b, max_hops=_clamp(max_hops, 1, 10))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def get_top_connected_domains(limit: int = 10) -> dict[str, Any]:
+    """Rank the domains that act as 'bridges' in the user's browsing.
+
+    For each domain: `direct_downloads` (files downloaded from it), `gateway_downloads`
+    (files downloaded right after leaving it - e.g. a blog that links to a release page),
+    `bridge_paths` (how often it sits in the middle of a cross-site chain, i.e. keeps a
+    long session going) and a combined `bridge_score`.
+
+    Args:
+        limit: number of domains to return (1-50).
+    """
+    with open_graph(read_only=True) as g:
+        return g.top_connected_domains(limit=_clamp(limit, 1, 50))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def get_graph_schema() -> dict[str, Any]:
+    """Labels, properties, relationship types (with counts), conventions and example queries.
+
+    Call this before writing your own query with run_cypher.
+    """
+    with open_graph(read_only=True) as g:
+        return g.schema_info()
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def run_cypher(query: str, params_json: str = "{}", limit: int = 100) -> dict[str, Any]:
+    """Run your own READ-ONLY Cypher query against the browsing graph.
+
+    Use it for questions the other tools don't cover (counts, filters by domain or date, custom
+    patterns). Call get_graph_schema first. Write clauses are rejected, and the query runs on a
+    read-only connection. Timestamps are Unix seconds; to follow multi-hop chains, keep each hop
+    within 1800 s of the previous one or you will join unrelated days.
+
+    Args:
+        query: Cypher, e.g. "MATCH (p:Page {domain:'github.com'})-[:DOWNLOADED]->(f:File) RETURN f.filename".
+        params_json: JSON object of $parameters, e.g. '{"d": "github.com"}'.
+        limit: max rows returned (1-500).
+    """
+    try:
+        params = json.loads(params_json or "{}")
+    except json.JSONDecodeError as exc:
+        return {"error": f"params_json is not valid JSON: {exc}"}
+    if not isinstance(params, dict):
+        return {"error": "params_json must be a JSON object"}
+    with open_graph(read_only=True) as g:
+        return g.run_read_only(query, params, limit=_clamp(limit, 1, 500))
+
+
+@mcp.tool(annotations=_READ_ONLY)
+@_graph_tool
+def recall(query: str = "", tag: str = "", project: str = "", limit: int = 20) -> dict[str, Any]:
+    """Show what has been saved with `annotate`: notes, tags and projects about pages and files.
+
+    Filter by free text (matches notes, titles, URLs, tags, project names), by `tag` and/or by
+    `project`. Always returns the list of existing projects and tags. With `project`, also
+    returns `suggested_additions`: pages/files the graph links directly to the project's items
+    that are not in the project yet.
+
+    Args:
+        query: optional words to match.
+        tag: optional exact tag.
+        project: optional exact project name.
+        limit: max items (1-100).
+    """
+    with open_graph(read_only=True) as g:
+        return g.recall(query, tag=tag, project=project, limit=_clamp(limit, 1, 100))
+
+
+# --------------------------------------------------------------------------- #
+# Write tools (agent memory layer only) - hidden with --read-only
+# --------------------------------------------------------------------------- #
+
+def annotate(target: str, note: str = "", tags: list[str] | None = None,
+             project: str = "", project_description: str = "") -> dict[str, Any]:
+    """Save something about a page or downloaded file so later conversations can use it.
+
+    Writes ONLY to the agent memory layer: (:Note)-[:ABOUT]->, -[:TAGGED]->(:Tag),
+    (:Project)-[:INCLUDES]->. Browsing history is never modified. Saved notes then show up in
+    find_file_origin / trace_research_session results as `agent_memory`, and in recall.
+    Use it when the user says why something matters ("that's the invoice I paid"), or to group
+    the pages/files of a piece of work into a project.
+
+    Args:
+        target: exact URL or file name is safest; title words work if they match one item
+                (otherwise you get the candidates back - retry with the exact one).
+        note: free text to remember.
+        tags: short labels, e.g. ["finance", "2026"].
+        project: project to add the item to (created if new).
+        project_description: description, used when the project is first created.
+    """
+    with open_graph(read_only=False) as g:
+        return g.annotate(target, note=note, tags=tags or [], project=project,
+                          project_description=project_description)
+
+
+def forget_annotation(note_id: str = "", target: str = "", tag: str = "", project: str = "") -> dict[str, Any]:
+    """Remove something saved with annotate. Never touches browsing history.
+
+    Exactly one form:
+      note_id                 -> delete that note (ids are in recall results)
+      target + tag            -> untag one item
+      target + project        -> remove one item from a project
+      tag                     -> delete the tag everywhere
+      project                 -> delete the project (its items stay in the graph)
+    Ask the user before deleting a whole tag or project.
+    """
+    with open_graph(read_only=False) as g:
+        return g.forget(note_id=note_id, target=target, tag=tag, project=project)
+
+
+if not READ_ONLY_SERVER:
+    mcp.tool(annotations=_WRITE)(_graph_tool(annotate))
+    mcp.tool(annotations=_DELETE)(_graph_tool(forget_annotation))
+
+
+# --------------------------------------------------------------------------- #
+# Resources & prompts
+# --------------------------------------------------------------------------- #
+
+@mcp.resource("browsergraph://schema", mime_type="application/json")
+def schema_resource() -> str:
+    """Graph schema, conventions and example Cypher (same as get_graph_schema)."""
+    try:
+        with open_graph(read_only=True) as g:
+            return json.dumps(g.schema_info(), indent=2, ensure_ascii=False)
+    except (GraphNotFoundError, GraphLockedError) as exc:
+        return json.dumps({"error": str(exc)})
+
+
+@mcp.prompt()
+def reconstruct_research(topic: str) -> str:
+    """Rebuild the story of how I researched a topic, and save it as a project."""
+    return (
+        f"Reconstruct how I researched \"{topic}\" using my BrowserGraph tools.\n"
+        f"1. find_searches and trace_research_session for \"{topic}\" (try 2-3 phrasings).\n"
+        "2. For the most important pages, use find_connection to see how they link together.\n"
+        "3. Tell me the story in order: what I searched, what I read, where I went next, and which "
+        "files I downloaded - quoting the breadcrumbs.\n"
+        f"4. Offer to save the key pages and files to a project named after \"{topic}\" with annotate, "
+        "and do it if I agree."
+    )
+
+
+@mcp.prompt()
+def where_did_this_come_from(filename: str) -> str:
+    """Find the origin of a downloaded file and remember it."""
+    return (
+        f"Where did I download \"{filename}\" from? Use find_file_origin. Show the full trail, "
+        "including the search that started it if there was one. If several files match, list them "
+        "and ask which one I mean. Then ask me whether to save a note about it with annotate."
+    )
+
+
+@mcp.prompt()
+def daily_review(day: str = "yesterday") -> str:
+    """Summarize a day of browsing into sessions and open threads."""
+    return (
+        f"Use what_was_i_doing with start=\"{day}\" covering that whole day. Group the sessions into "
+        "2-5 themes, list what I searched and downloaded for each, and point out threads that look "
+        "unfinished (searches that led nowhere, downloads I never came back to). Check recall for "
+        "projects these sessions belong to, and suggest annotations - don't save without asking."
+    )
+
+
+def main() -> None:
+    mcp.run()  # stdio transport (default)
+
+
+if __name__ == "__main__":
+    main()

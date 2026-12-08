@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""
+cli.py - BrowserGraph command line.
+
+    python cli.py sync                          # (re)build / update the graph from Chrome + Brave
+    python cli.py ask "invoice"                 # where did that file come from? (falls back to topic search)
+    python cli.py ask "graph database" --mode topic
+    python cli.py ask --mode domains            # which sites act as bridges?
+    python cli.py ask "sqlite locked" --mode search   # what did I search, and where did it lead?
+    python cli.py timeline --start yesterday    # what was I doing? (sessions, searches, downloads)
+    python cli.py connect "hnsw index paper" "tiny-hnsw"   # shortest chain linking two things
+    python cli.py cypher "MATCH (s:Search) RETURN s.term LIMIT 5"   # read-only Cypher
+    python cli.py note invoice-8841.pdf --text "paid on Dec 1" --tag finance --project taxes-2026
+    python cli.py recall --project taxes-2026   # what the agent saved (+ graph-suggested additions)
+    python cli.py demo                          # rebuild the demo + viewer with a replayed agent session
+    python cli.py view                          # export & open an interactive local HTML graph viewer
+    python cli.py mcp [--read-only]             # start the MCP server on stdio
+
+Global option: --db PATH  (default: $BROWSERGRAPH_DB or ~/.browsergraph/browsergraph.rl)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from db import GraphLockedError, GraphNotFoundError, open_graph
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    from sync import sync  # imported lazily: `mcp`/`ask` don't need the sqlite reader
+
+    browsers = None if args.browser == "all" else [args.browser]
+    try:
+        sync(args.db, browsers=browsers, profile=args.profile,
+             history_path=args.history_path, full=args.full)
+    except (FileNotFoundError, RuntimeError, GraphLockedError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    query = " ".join(args.question).strip()
+    if args.mode != "domains" and not query:
+        print("error: give a file name or some keywords (or use --mode domains)", file=sys.stderr)
+        return 2
+
+    try:
+        with open_graph(args.db, read_only=True) as g:
+            mode = args.mode
+            result: dict = {}
+            if mode in ("auto", "file"):
+                # auto and file both fall back to graph-context search (files whose session trail
+                # matches the text); auto then falls back to a topic search.
+                result = g.find_file_origin(query, limit=args.limit, include_context=True)
+                if result["matches"] or mode == "file":
+                    mode = "file"
+                else:
+                    mode = "topic"
+            if mode == "topic":
+                result = g.trace_research_session(query, limit=args.limit)
+            elif mode == "search":
+                result = g.find_searches(query, limit=args.limit)
+            elif mode == "domains":
+                result = g.top_connected_domains(limit=args.limit)
+    except (GraphNotFoundError, GraphLockedError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        {"file": _print_file, "topic": _print_topic, "search": _print_search,
+         "domains": _print_domains}[mode](result)
+    return 0
+
+
+def _with_graph(fn, db, *, read_only: bool = True) -> int:
+    try:
+        with open_graph(db, read_only=read_only) as g:
+            return fn(g)
+    except (GraphNotFoundError, GraphLockedError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _dump(obj) -> None:
+    print(json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def cmd_timeline(args: argparse.Namespace) -> int:
+    def run(g):
+        res = g.timeline(args.start, args.end, limit=args.limit)
+        if args.json or "error" in res:
+            _dump(res)
+            return 0
+        print(f"{res['sessions_found']} session(s) between {res['from']} and {res['to']}")
+        for s in res["sessions"]:
+            print(f"\n🕒 {s['start']}  ({s['minutes']} min, {s['pages_visited']} pages, {', '.join(s['top_domains'])})")
+            if s["searched_for"]:
+                print("   🔍 " + " / ".join(f'"{t}"' for t in s["searched_for"]))
+            print(f"   {s['summary']}")
+            for d in s["downloads"]:
+                print(f"   ⬇ {d['filename']}")
+        return 0
+    return _with_graph(run, args.db)
+
+
+def cmd_connect(args: argparse.Namespace) -> int:
+    def run(g):
+        res = g.find_connection(args.a, args.b, max_hops=args.max_hops)
+        if args.json or "error" in res or not res.get("connected"):
+            _dump(res)
+            return 0
+        print(f"{res['hops']} hops, spanning {res['time_span_hours']} h"
+              f"{' (one session)' if res['single_session'] else ' (across sessions)'}:")
+        print("   " + res["breadcrumb"])
+        return 0
+    return _with_graph(run, args.db)
+
+
+def cmd_cypher(args: argparse.Namespace) -> int:
+    def run(g):
+        params = json.loads(args.params) if args.params else {}
+        _dump(g.run_read_only(args.query, params, limit=args.limit))
+        return 0
+    return _with_graph(run, args.db)
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    return _with_graph(lambda g: _dump(g.annotate(args.target, note=args.text or "", tags=args.tag or [],
+                                                  project=args.project or "",
+                                                  project_description=args.description or "")) or 0,
+                       args.db, read_only=False)
+
+
+def cmd_recall(args: argparse.Namespace) -> int:
+    return _with_graph(lambda g: _dump(g.recall(" ".join(args.query), tag=args.tag or "",
+                                                project=args.project or "", limit=args.limit)) or 0, args.db)
+
+
+def cmd_view(args: argparse.Namespace) -> int:
+    import webbrowser
+    from viewer import write_viewer
+
+    try:
+        with open_graph(args.db, read_only=True) as g:
+            data = g.export_graph(max_pages=args.max_pages, query=args.query, max_stories=args.max_stories)
+    except (GraphNotFoundError, GraphLockedError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    trace = None
+    if args.agent_trace:
+        from agent_trace import load_recorded
+        trace = load_recorded(args.agent_trace)
+    title = f"BrowserGraph — {args.query}" if args.query else "BrowserGraph"
+    out = write_viewer(data, args.out, title=title, agent_trace=trace)
+    print(f"Wrote interactive story viewer to {out.resolve()} ({len(data['nodes'])} nodes, {len(data['edges'])} edges)")
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    """Rebuild demo/demo_History, demo/demo.rl and demo/index.html (viewer + agent replay)."""
+    import shutil
+    import subprocess
+    import webbrowser
+    from pathlib import Path
+
+    from agent_trace import run_demo_script
+    from sync import sync
+    from viewer import write_viewer
+
+    demo = Path(__file__).resolve().parent / "demo"
+    hist, db = demo / "demo_History", demo / "demo.rl"
+    print("1/4  generating a fake Chrome history (demo/demo_History)")
+    subprocess.run([sys.executable, str(demo / "make_demo_history.py"), "--out", str(hist)], check=True,
+                   stdout=subprocess.DEVNULL)
+    print("2/4  building a fresh Relate store (demo/demo.rl)")
+    for p in demo.glob("demo.rl*"):
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+    sync(db, history_path=hist, full=True, log=lambda m: print("     " + m.strip()))
+    print("3/4  running the scripted agent questions through the MCP tool functions")
+    trace = run_demo_script(open_graph, db)
+    for i, st in enumerate(trace["steps"], 1):
+        print(f"     {i:>2}. {st['call'][:90]}")
+    print("4/4  writing the viewer")
+    with open_graph(db, read_only=True) as g:
+        data = g.export_graph()
+    out = write_viewer(data, Path(args.out) if args.out else demo / "index.html",
+                       title="BrowserGraph — demo", agent_trace=trace)
+    print(f"\nOpen {out.resolve()}  (tab 🤖 Agente → ▶ Reproducir)")
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    if args.db:                              # the server reads the path from the environment
+        os.environ["BROWSERGRAPH_DB"] = args.db
+    if args.read_only:                       # hide the annotation (write) tools
+        os.environ["BROWSERGRAPH_READ_ONLY"] = "1"
+    if args.trace:                           # record every tool call (JSONL) for `view --agent-trace`
+        os.environ["BROWSERGRAPH_TRACE"] = os.path.abspath(os.path.expanduser(args.trace))
+    from mcp_server import main as serve
+    serve()
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Pretty printers (plain text; JSON is available with --json)
+# --------------------------------------------------------------------------- #
+
+def _print_file(res: dict) -> None:
+    if not res["matches"]:
+        print(f"No downloaded file matches '{res['query']}'.")
+    for m in res["matches"]:
+        f, src = m["file"], m["downloaded_from"]
+        via = "  [matched via graph context]" if m.get("matched_via") == "graph_context" else ""
+        print(f"\n📄 {f['filename']}   ({f['downloaded_at']}){via}")
+        print(f"   saved to  : {f['path']}")
+        if src:
+            print(f"   page      : {src['title']}  <{src['url']}>")
+        for t in m["trails"]:
+            print(f"   trail ({t['hops']} hops): {t['breadcrumb']}")
+        if m.get("note"):
+            print(f"   {m['note']}")
+        _print_memory(m.get("agent_memory"))
+
+
+def _print_memory(mem: dict | None) -> None:
+    if not mem:
+        return
+    for n in mem.get("notes", []):
+        print(f"   🧠 note: {n}")
+    if mem.get("tags"):
+        print(f"   🧠 tags: {', '.join(mem['tags'])}")
+    if mem.get("projects"):
+        print(f"   🧠 projects: {', '.join(mem['projects'])}")
+
+
+def _print_topic(res: dict) -> None:
+    if not res["matches"]:
+        print(f"No page matches '{res['keyword']}'.")
+    for m in res["matches"]:
+        p = m["page"]
+        print(f"\n🔎 {p['title']}   ({p['last_visit']})\n   <{p['url']}>")
+        for t in m["came_from"]:
+            print(f"   ← {t['breadcrumb']}")
+        for t in m["led_to"]:
+            print(f"   → {t['breadcrumb']}")
+        for d in m["downloads"]:
+            print(f"   ⬇ {d['filename']} ({d['downloaded_at']})")
+        _print_memory(m.get("agent_memory"))
+
+
+def _print_search(res: dict) -> None:
+    if not res["searches"]:
+        print(f"No search matches '{res['keyword']}'.")
+    for s in res["searches"]:
+        print(f"\n🔍 \"{s['term']}\"   ({s['searched_at']})")
+        for t in s["led_to"]:
+            print(f"   {t['breadcrumb']}")
+        for d in s["downloads"]:
+            print(f"   ⬇ {d['filename']}  (from {d['from_page']})")
+
+
+def _print_domains(res: dict) -> None:
+    print(f"{'domain':<34}{'score':>7}{'direct':>8}{'gateway':>9}{'bridge':>8}")
+    for d in res["domains"]:
+        print(f"{d['domain']:<34}{d['bridge_score']:>7}{d['direct_downloads']:>8}"
+              f"{d['gateway_downloads']:>9}{d['bridge_paths']:>8}")
+
+
+# --------------------------------------------------------------------------- #
+# Argument parsing
+# --------------------------------------------------------------------------- #
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="browsergraph", description="Your browsing history as a local graph.")
+    p.add_argument("--db", help="path to the Relate database (default: $BROWSERGRAPH_DB or ~/.browsergraph/browsergraph.rl)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("sync", help="import Chrome/Brave history and downloads into the graph")
+    s.add_argument("--browser", choices=["all", "chrome", "brave", "chromium", "edge"], default="all")
+    s.add_argument("--profile", help='profile folder name, e.g. "Default" or "Profile 1"')
+    s.add_argument("--history-path", help="path to a specific History file (e.g. a copy, or the demo file)")
+    s.add_argument("--full", action="store_true", help="ignore the incremental watermark and re-read everything")
+    s.set_defaults(func=cmd_sync)
+
+    a = sub.add_parser("ask", help="query the graph from the terminal")
+    a.add_argument("question", nargs="*", help="file name fragment or topic keywords")
+    a.add_argument("--mode", choices=["auto", "file", "topic", "search", "domains"], default="auto",
+                   help="auto: file name, then graph context, then topic (default)")
+    a.add_argument("--limit", type=int, default=5)
+    a.add_argument("--json", action="store_true", help="raw JSON (same shape the MCP tools return)")
+    a.set_defaults(func=cmd_ask)
+
+    v = sub.add_parser("view", help="export a standalone interactive HTML story & graph explorer")
+    v.add_argument("--query", help="optional topic/file/domain filter to focus the exported stories")
+    v.add_argument("--out", default="browsergraph.html", help="output HTML file path (default: browsergraph.html)")
+    v.add_argument("--max-pages", type=int, default=400, help="max Page nodes across all stories (default: 400)")
+    v.add_argument("--max-stories", type=int, default=60, help="newest N browsing sessions to include (default: 60)")
+    v.add_argument("--no-open", action="store_true", help="write the HTML file without opening a browser")
+    v.add_argument("--agent-trace", help="JSONL recorded with `mcp --trace` -> adds a 🤖 Agente replay tab")
+    v.set_defaults(func=cmd_view)
+
+    d = sub.add_parser("demo", help="rebuild the demo store and open the viewer with a replayed agent session")
+    d.add_argument("--out", help="viewer path (default: demo/index.html)")
+    d.add_argument("--no-open", action="store_true")
+    d.set_defaults(func=cmd_demo)
+
+    t = sub.add_parser("timeline", help="what was I doing? sessions with searches and downloads")
+    t.add_argument("--start", help="ISO date/time, 'today', 'yesterday' or relative like 24h / 7d (default: 24h before end)")
+    t.add_argument("--end", help="same formats (default: now)")
+    t.add_argument("--limit", type=int, default=10, help="most recent N sessions")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=cmd_timeline)
+
+    c = sub.add_parser("connect", help="shortest chain of navigations/downloads/searches between two things")
+    c.add_argument("a", help="URL, file name, page-title words or search term")
+    c.add_argument("b")
+    c.add_argument("--max-hops", type=int, default=6)
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(func=cmd_connect)
+
+    q = sub.add_parser("cypher", help="run a READ-ONLY Cypher query")
+    q.add_argument("query")
+    q.add_argument("--params", help="JSON object of parameters")
+    q.add_argument("--limit", type=int, default=100)
+    q.set_defaults(func=cmd_cypher)
+
+    n = sub.add_parser("note", help="annotate a page or file (agent memory layer)")
+    n.add_argument("target", help="URL or file name (exact is safest)")
+    n.add_argument("--text", help="note text")
+    n.add_argument("--tag", action="append", help="tag (repeatable)")
+    n.add_argument("--project", help="add to this project")
+    n.add_argument("--description", help="project description (first time)")
+    n.set_defaults(func=cmd_note)
+
+    r = sub.add_parser("recall", help="list saved notes / tags / projects")
+    r.add_argument("query", nargs="*")
+    r.add_argument("--tag")
+    r.add_argument("--project")
+    r.add_argument("--limit", type=int, default=20)
+    r.set_defaults(func=cmd_recall)
+
+    m = sub.add_parser("mcp", help="start the MCP server (stdio) for Claude Desktop / Cursor / Claude Code")
+    m.add_argument("--read-only", action="store_true", help="do not expose the annotation (write) tools")
+    m.add_argument("--trace", help="append every tool call and result to this JSONL file (local only)")
+    m.set_defaults(func=cmd_mcp)
+    return p
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,1363 @@
+"""
+db.py - the ONLY module that talks to Relate (the `relate-db` Python SDK).
+
+Everything SDK-specific is isolated here:
+  * connection handling (single writer, many read-only readers),
+  * schema bootstrap (constraints + indexes),
+  * every Cypher statement used by BrowserGraph, as named module-level constants.
+
+If the Relate API changes, this is the only file that should need edits.
+
+Graph model
+-----------
+History layer (written only by `sync`):
+  (:Page {url, title, domain, last_visit})
+  (:File {uid, filename, path, mime_type, downloaded_at, source_url})
+  (:Search {term, last_used})
+  (:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition}]->(:Page)
+  (:Page)-[:DOWNLOADED   {timestamp}]->(:File)
+  (:Search)-[:RESULTED_IN]->(:Page)              # the search-results page of that term
+  (:SyncState {source, last_visit_id})            # bookkeeping for incremental sync
+
+Agent memory layer (written only by the annotation tools; never touches the history layer):
+  (:Note {id, text, created_at})-[:ABOUT]->(:Page|:File)
+  (:Page|:File)-[:TAGGED]->(:Tag {name})
+  (:Project {name, description, created_at})-[:INCLUDES {added_at}]->(:Page|:File)
+
+All timestamps are stored as integer Unix epoch seconds (UTC) so that Cypher can
+do cheap arithmetic on them; they are converted to ISO-8601 only on the way out.
+
+Why edges carry a "session" predicate
+-------------------------------------
+Browsers record one NAVIGATED_TO edge per visit, so a popular link can exist
+hundreds of times over months. A raw variable-length path would therefore stitch
+together unrelated days. All multi-hop queries below only follow a chain when each
+hop happens at-or-after the previous one and within SESSION_GAP_SECONDS of it,
+which is what makes the answer "how did I get here *that time*".
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Sequence
+
+import relate  # pip install relate-db  (import name: relate)
+
+# --------------------------------------------------------------------------- #
+# Configuration
+# --------------------------------------------------------------------------- #
+
+#: Max time between two consecutive hops for them to count as the same session.
+SESSION_GAP_SECONDS = 30 * 60
+#: A download may be recorded a few seconds "before" the last visit timestamp.
+DOWNLOAD_SLACK_SECONDS = 10
+#: Maximum number of hops followed backwards/forwards.
+MAX_HOPS = 3
+#: Rows per UNWIND statement (Relate docs recommend a few tens of thousands max).
+BATCH_SIZE = 5_000
+#: A single-file .rl store is either held by ONE writer or by any number of readers, never
+#: both. Opens retry with backoff for this long before giving up (accesses last ms-seconds).
+LOCK_WAIT_SECONDS = 15.0
+
+
+def resolve_db_path(path: str | os.PathLike | None = None) -> Path:
+    """Explicit argument > $BROWSERGRAPH_DB > ~/.browsergraph/browsergraph.rl"""
+    if path:
+        return Path(path).expanduser()
+    env = os.environ.get("BROWSERGRAPH_DB")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".browsergraph" / "browsergraph.rl"
+
+
+class GraphNotFoundError(RuntimeError):
+    """The .rl file does not exist yet (the user has not run `sync`)."""
+
+
+class GraphLockedError(RuntimeError):
+    """The store stayed locked for LOCK_WAIT_SECONDS (a sync is running, or readers are busy)."""
+
+
+# --------------------------------------------------------------------------- #
+# Cypher: schema
+# --------------------------------------------------------------------------- #
+
+SCHEMA_STATEMENTS: tuple[str, ...] = (
+    "CREATE CONSTRAINT page_url IF NOT EXISTS FOR (p:Page) REQUIRE p.url IS UNIQUE",
+    "CREATE CONSTRAINT file_uid IF NOT EXISTS FOR (f:File) REQUIRE f.uid IS UNIQUE",
+    "CREATE CONSTRAINT sync_source IF NOT EXISTS FOR (s:SyncState) REQUIRE s.source IS UNIQUE",
+    "CREATE CONSTRAINT search_term IF NOT EXISTS FOR (s:Search) REQUIRE s.term IS UNIQUE",
+    "CREATE CONSTRAINT note_id IF NOT EXISTS FOR (n:Note) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT tag_name IF NOT EXISTS FOR (t:Tag) REQUIRE t.name IS UNIQUE",
+    "CREATE CONSTRAINT project_name IF NOT EXISTS FOR (p:Project) REQUIRE p.name IS UNIQUE",
+    "CREATE INDEX page_domain IF NOT EXISTS FOR (p:Page) ON (p.domain)",
+)
+
+# --------------------------------------------------------------------------- #
+# Cypher: writes (all idempotent -> re-running `sync` never duplicates anything)
+# --------------------------------------------------------------------------- #
+
+UPSERT_PAGES = """
+UNWIND $rows AS r
+MERGE (p:Page {url: r.url})
+SET p.domain = r.domain,
+    p.title = CASE WHEN r.title <> '' THEN r.title ELSE coalesce(p.title, '') END,
+    p.last_visit = CASE WHEN p.last_visit IS NULL OR r.last_visit > p.last_visit
+                        THEN r.last_visit ELSE p.last_visit END
+"""
+
+# visit_id (e.g. "chrome:Default:1234") is the natural key of a navigation: it makes
+# the MERGE idempotent while still keeping one edge per real visit.
+UPSERT_NAVIGATIONS = """
+UNWIND $rows AS r
+MATCH (a:Page {url: r.src}), (b:Page {url: r.dst})
+MERGE (a)-[e:NAVIGATED_TO {visit_id: r.visit_id}]->(b)
+SET e.timestamp = r.timestamp, e.transition = r.transition
+"""
+
+UPSERT_FILES = """
+UNWIND $rows AS r
+MERGE (f:File {uid: r.uid})
+SET f.filename = r.filename, f.path = r.path, f.mime_type = r.mime_type,
+    f.downloaded_at = r.downloaded_at, f.source_url = r.source_url
+"""
+
+UPSERT_DOWNLOADS = """
+UNWIND $rows AS r
+MATCH (p:Page {url: r.page_url}), (f:File {uid: r.uid})
+MERGE (p)-[d:DOWNLOADED]->(f)
+SET d.timestamp = r.timestamp
+"""
+
+# A search term links to the results page it produced (one term can have many result pages).
+UPSERT_SEARCHES = """
+UNWIND $rows AS r
+MATCH (p:Page {url: r.url})
+MERGE (s:Search {term: r.term})
+SET s.last_used = CASE WHEN s.last_used IS NULL OR r.ts > s.last_used THEN r.ts ELSE s.last_used END
+MERGE (s)-[:RESULTED_IN]->(p)
+"""
+
+GET_SYNC_STATE = "MATCH (s:SyncState {source: $source}) RETURN s.last_visit_id AS last_visit_id"
+
+SET_SYNC_STATE = """
+MERGE (s:SyncState {source: $source})
+SET s.last_visit_id = $last_visit_id, s.synced_at = $synced_at
+"""
+
+# --------------------------------------------------------------------------- #
+# Cypher: reads
+# --------------------------------------------------------------------------- #
+
+# "A chain of relationships `rs` is one browsing session": every hop is at-or-after
+# the previous one and no more than $gap seconds later. (When rs has a single
+# element, range(0, -1) is empty and the predicate is trivially true.)
+_SESSION = """ALL(i IN range(0, size(rs) - 2)
+          WHERE rs[i].timestamp <= rs[i + 1].timestamp
+            AND rs[i + 1].timestamp - rs[i].timestamp <= $gap)"""
+
+# Tool 1 - where did this file come from?
+#   (a)-[:NAVIGATED_TO*1..3]->(src)-[:DOWNLOADED]->(f)
+# Both OPTIONAL MATCHes are deliberate: a file whose source page is unknown, or whose source
+# page has no recorded predecessor (typed URL, bookmark), still comes back - with no trail.
+FIND_FILE_ORIGIN = f"""
+MATCH (f:File)
+WHERE toLower(f.filename) CONTAINS $needle OR toLower(f.path) CONTAINS $needle
+WITH f ORDER BY f.downloaded_at DESC LIMIT $file_limit
+OPTIONAL MATCH (src:Page)-[dl:DOWNLOADED]->(f)
+OPTIONAL MATCH path = (a:Page)-[rs:NAVIGATED_TO*1..{MAX_HOPS}]->(src)
+WHERE {_SESSION}
+  AND last(rs).timestamp <= dl.timestamp + $slack
+  AND dl.timestamp - last(rs).timestamp <= $gap
+WITH f, src,
+     [n IN nodes(path) | n.url]   AS urls,
+     [n IN nodes(path) | n.title] AS titles,
+     last(rs).timestamp           AS ts
+RETURN f.uid AS uid, f.filename AS filename, f.path AS path,
+       f.mime_type AS mime_type, f.downloaded_at AS downloaded_at,
+       f.source_url AS source_url,
+       src.url AS page_url, src.title AS page_title, src.domain AS page_domain,
+       urls, titles, max(ts) AS ts
+ORDER BY downloaded_at DESC, size(urls) DESC, ts DESC
+"""
+
+# Tool 1 fallback - find files whose connected download page or same-session trail matches $needle.
+FIND_FILE_BY_CONTEXT = f"""
+MATCH (src:Page)-[dl:DOWNLOADED]->(f:File)
+OPTIONAL MATCH path = (a:Page)-[rs:NAVIGATED_TO*1..{MAX_HOPS}]->(src)
+WHERE {_SESSION}
+  AND last(rs).timestamp <= dl.timestamp + $slack
+  AND dl.timestamp - last(rs).timestamp <= $gap
+WITH f, src, path, rs
+WHERE toLower(src.title) CONTAINS $needle OR toLower(src.url) CONTAINS $needle
+   OR (path IS NOT NULL AND ANY(n IN nodes(path) WHERE toLower(n.title) CONTAINS $needle OR toLower(n.url) CONTAINS $needle))
+WITH f, src,
+     [n IN nodes(path) | n.url]   AS urls,
+     [n IN nodes(path) | n.title] AS titles,
+     last(rs).timestamp           AS ts
+RETURN f.uid AS uid, f.filename AS filename, f.path AS path,
+       f.mime_type AS mime_type, f.downloaded_at AS downloaded_at,
+       f.source_url AS source_url,
+       src.url AS page_url, src.title AS page_title, src.domain AS page_domain,
+       urls, titles, max(ts) AS ts
+ORDER BY downloaded_at DESC, size(urls) DESC, ts DESC
+"""
+
+EXPORT_NAVIGATIONS = """
+MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
+RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain, a.last_visit AS src_last_visit,
+       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
+       e.timestamp AS timestamp, e.transition AS transition
+ORDER BY e.timestamp DESC
+LIMIT $limit
+"""
+
+EXPORT_DOWNLOADS = """
+MATCH (p:Page)-[d:DOWNLOADED]->(f:File)
+RETURN p.url AS src, p.title AS src_title, p.domain AS src_domain, p.last_visit AS src_last_visit,
+       f.uid AS dst, f.filename AS filename, f.path AS path, f.mime_type AS mime_type,
+       f.downloaded_at AS downloaded_at, f.source_url AS source_url,
+       d.timestamp AS timestamp
+ORDER BY d.timestamp DESC
+LIMIT $limit
+"""
+
+# Tool 2 - seeds: pages whose title or URL contain ALL the given words.
+FIND_SEED_PAGES = """
+MATCH (p:Page)
+WHERE ALL(w IN $words WHERE toLower(p.title) CONTAINS w OR toLower(p.url) CONTAINS w)
+RETURN p.url AS url, p.title AS title, p.domain AS domain, p.last_visit AS last_visit
+ORDER BY last_visit DESC
+LIMIT $limit
+"""
+
+# Tool 2 - what led to the page (<= MAX_HOPS hops back, same session)
+TRAILS_BEFORE_PAGE = f"""
+MATCH path = (a:Page)-[rs:NAVIGATED_TO*1..{MAX_HOPS}]->(p:Page {{url: $url}})
+WHERE {_SESSION}
+WITH [n IN nodes(path) | n.url]   AS urls,
+     [n IN nodes(path) | n.title] AS titles,
+     last(rs).timestamp           AS ts
+RETURN urls, titles, max(ts) AS ts
+ORDER BY size(urls) DESC, ts DESC
+LIMIT $limit
+"""
+
+# Tool 2 - where the user went next (<= MAX_HOPS hops forward, same session)
+TRAILS_AFTER_PAGE = f"""
+MATCH path = (p:Page {{url: $url}})-[rs:NAVIGATED_TO*1..{MAX_HOPS}]->(b:Page)
+WHERE {_SESSION}
+WITH [n IN nodes(path) | n.url]   AS urls,
+     [n IN nodes(path) | n.title] AS titles,
+     last(rs).timestamp           AS ts
+RETURN urls, titles, max(ts) AS ts
+ORDER BY size(urls) DESC, ts DESC
+LIMIT $limit
+"""
+
+FILES_FROM_PAGE = """
+MATCH (:Page {url: $url})-[dl:DOWNLOADED]->(f:File)
+RETURN f.filename AS filename, f.mime_type AS mime_type, f.downloaded_at AS downloaded_at, f.path AS path
+ORDER BY dl.timestamp DESC
+LIMIT $limit
+"""
+
+# Tool 3 - "bridge" domains. Three signals, merged in Python (see top_connected_domains):
+#   direct   : downloads that start on a page of the domain
+DOMAIN_DIRECT_DOWNLOADS = """
+MATCH (p:Page)-[:DOWNLOADED]->(f:File)
+WHERE p.domain <> ''
+RETURN p.domain AS domain, count(DISTINCT f) AS direct_downloads
+"""
+
+#   gateway  : the domain sent the user (cross-domain, same session) to a page that downloaded
+DOMAIN_GATEWAY_DOWNLOADS = """
+MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)-[dl:DOWNLOADED]->(f:File)
+WHERE a.domain <> '' AND a.domain <> b.domain
+  AND e.timestamp <= dl.timestamp + $slack
+  AND dl.timestamp - e.timestamp <= $gap
+RETURN a.domain AS domain, count(DISTINCT f) AS gateway_downloads
+"""
+
+#   bridge   : the domain sits in the MIDDLE of cross-domain chains (a -> THIS -> c), i.e. it
+#              keeps a long research session going across sites.
+DOMAIN_BRIDGE_PATHS = """
+MATCH (a:Page)-[e1:NAVIGATED_TO]->(b:Page)-[e2:NAVIGATED_TO]->(c:Page)
+WHERE b.domain <> '' AND a.domain <> b.domain AND b.domain <> c.domain
+  AND e1.timestamp <= e2.timestamp
+  AND e2.timestamp - e1.timestamp <= $gap
+RETURN b.domain AS domain, count(*) AS bridge_paths
+"""
+
+STATS = (
+    ("pages", "MATCH (p:Page) RETURN count(p) AS n"),
+    ("files", "MATCH (f:File) RETURN count(f) AS n"),
+    ("navigations", "MATCH ()-[e:NAVIGATED_TO]->() RETURN count(e) AS n"),
+    ("downloads", "MATCH ()-[d:DOWNLOADED]->() RETURN count(d) AS n"),
+    ("searches", "MATCH (s:Search) RETURN count(s) AS n"),
+    ("notes", "MATCH (n:Note) RETURN count(n) AS n"),
+    ("projects", "MATCH (p:Project) RETURN count(p) AS n"),
+)
+
+#: weight of "this domain leads to a download" vs. "this domain is a mid-session stop"
+DOWNLOAD_WEIGHT = 5
+
+# --------------------------------------------------------------------------- #
+# Cypher: search context, timeline, connections
+# --------------------------------------------------------------------------- #
+
+# Which of these pages are search-results pages, and for what?
+SEARCHES_FOR_URLS = """
+MATCH (s:Search)-[:RESULTED_IN]->(p:Page)
+WHERE p.url IN $urls
+RETURN p.url AS url, collect(DISTINCT s.term) AS terms
+"""
+
+# Searches matching a keyword, and the results page they produced.
+FIND_SEARCHES = """
+MATCH (s:Search)-[:RESULTED_IN]->(p:Page)
+WHERE ALL(w IN $words WHERE s.term CONTAINS w)
+RETURN s.term AS term, s.last_used AS last_used, p.url AS url, p.title AS title, p.last_visit AS last_visit
+ORDER BY last_used DESC, last_visit DESC
+LIMIT $limit
+"""
+
+TIMELINE_NAVIGATIONS = """
+MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
+WHERE e.timestamp >= $start AND e.timestamp < $end
+RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain,
+       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain,
+       e.timestamp AS ts
+ORDER BY ts
+LIMIT $max_rows
+"""
+
+TIMELINE_DOWNLOADS = """
+MATCH (p:Page)-[d:DOWNLOADED]->(f:File)
+WHERE d.timestamp >= $start AND d.timestamp < $end
+RETURN p.url AS page_url, p.title AS page_title, p.domain AS domain,
+       f.filename AS filename, f.path AS path, d.timestamp AS ts
+ORDER BY ts
+"""
+
+# Endpoint resolution for find_connection / annotate. `exact` ranks precise hits first.
+RESOLVE_PAGES = """
+MATCH (p:Page)
+WHERE p.url = $raw OR toLower(p.title) CONTAINS $needle OR toLower(p.url) CONTAINS $needle
+RETURN 'Page' AS kind, p.url AS key, p.title AS title, p.url AS location, p.last_visit AS ts,
+       (p.url = $raw OR toLower(p.title) = $needle) AS exact
+ORDER BY exact DESC, ts DESC
+LIMIT $limit
+"""
+RESOLVE_FILES = """
+MATCH (f:File)
+WHERE f.uid = $raw OR toLower(f.filename) CONTAINS $needle OR toLower(f.path) CONTAINS $needle
+RETURN 'File' AS kind, f.uid AS key, f.filename AS title, f.path AS location, f.downloaded_at AS ts,
+       (f.uid = $raw OR toLower(f.filename) = $needle OR f.path = $raw) AS exact
+ORDER BY exact DESC, ts DESC
+LIMIT $limit
+"""
+RESOLVE_SEARCHES = """
+MATCH (s:Search)
+WHERE s.term CONTAINS $needle
+RETURN 'Search' AS kind, s.term AS key, s.term AS title, '' AS location, s.last_used AS ts,
+       (s.term = $needle) AS exact
+ORDER BY exact DESC, ts DESC
+LIMIT $limit
+"""
+
+#: label -> unique key property. Labels/keys are interpolated into Cypher ONLY from this whitelist.
+_KEY = {"Page": "url", "File": "uid", "Search": "term"}
+_CONNECTION_RELS = "NAVIGATED_TO|DOWNLOADED|RESULTED_IN"
+
+
+def _shortest_path_query(kind_a: str, kind_b: str, max_hops: int) -> str:
+    return f"""
+MATCH (a:{kind_a} {{{_KEY[kind_a]}: $a}}), (b:{kind_b} {{{_KEY[kind_b]}: $b}})
+MATCH p = shortestPath((a)-[:{_CONNECTION_RELS}*..{int(max_hops)}]-(b))
+RETURN [n IN nodes(p) | {{kind: labels(n)[0], key: coalesce(n.url, n.uid, n.term),
+                          title: coalesce(n.title, n.filename, n.term), domain: n.domain}}] AS nodes,
+       [r IN relationships(p) | {{type: type(r), ts: r.timestamp,
+                                  src: coalesce(startNode(r).url, startNode(r).uid, startNode(r).term)}}] AS rels
+"""
+
+# --------------------------------------------------------------------------- #
+# Cypher: agent memory layer (Note / Tag / Project). Only these labels are ever written by tools.
+# --------------------------------------------------------------------------- #
+
+def _annotate_note_query(kind: str) -> str:
+    return (f"MATCH (x:{kind} {{{_KEY[kind]}: $key}}) "
+            "CREATE (n:Note {id: $id, text: $text, created_at: $now})-[:ABOUT]->(x) RETURN n.id AS id")
+
+
+def _annotate_tags_query(kind: str) -> str:
+    return (f"MATCH (x:{kind} {{{_KEY[kind]}: $key}}) UNWIND $tags AS t "
+            "MERGE (tg:Tag {name: t}) MERGE (x)-[:TAGGED]->(tg) RETURN count(*) AS n")
+
+
+def _annotate_project_query(kind: str) -> str:
+    return (f"MATCH (x:{kind} {{{_KEY[kind]}: $key}}) "
+            "MERGE (p:Project {name: $project}) ON CREATE SET p.created_at = $now "
+            "SET p.description = CASE WHEN $description <> '' THEN $description ELSE p.description END "
+            "MERGE (p)-[r:INCLUDES]->(x) ON CREATE SET r.added_at = $now RETURN p.name AS project")
+
+
+RECALL_NOTES = """
+MATCH (n:Note)-[:ABOUT]->(x)
+RETURN labels(x)[0] AS kind, coalesce(x.url, x.uid) AS key, coalesce(x.filename, x.title) AS title,
+       coalesce(x.url, x.path) AS location, n.id AS id, n.text AS text, n.created_at AS created_at
+"""
+RECALL_TAGS = """
+MATCH (x)-[:TAGGED]->(t:Tag)
+RETURN labels(x)[0] AS kind, coalesce(x.url, x.uid) AS key, coalesce(x.filename, x.title) AS title,
+       coalesce(x.url, x.path) AS location, t.name AS tag
+"""
+RECALL_PROJECTS = """
+MATCH (p:Project)-[r:INCLUDES]->(x)
+RETURN labels(x)[0] AS kind, coalesce(x.url, x.uid) AS key, coalesce(x.filename, x.title) AS title,
+       coalesce(x.url, x.path) AS location, p.name AS project, p.description AS description,
+       r.added_at AS added_at
+"""
+# Pages/files one hop away from a project's items that are NOT in the project yet: what the
+# graph suggests the agent may have missed.
+PROJECT_NEIGHBORS = """
+MATCH (pr:Project {name: $project})-[:INCLUDES]->(x)
+MATCH (x)-[:NAVIGATED_TO|DOWNLOADED]-(y)
+WHERE (y:Page OR y:File) AND NOT (pr)-[:INCLUDES]->(y)
+RETURN labels(y)[0] AS kind, coalesce(y.url, y.uid) AS key, coalesce(y.filename, y.title) AS title,
+       coalesce(y.url, y.path) AS location, count(DISTINCT x) AS links
+ORDER BY links DESC
+LIMIT $limit
+"""
+
+ANNOTATIONS_FOR_PAGES = """
+MATCH (x:Page) WHERE x.url IN $keys
+OPTIONAL MATCH (n:Note)-[:ABOUT]->(x)
+OPTIONAL MATCH (x)-[:TAGGED]->(t:Tag)
+OPTIONAL MATCH (p:Project)-[:INCLUDES]->(x)
+RETURN x.url AS key, collect(DISTINCT n.text) AS notes, collect(DISTINCT t.name) AS tags,
+       collect(DISTINCT p.name) AS projects
+"""
+ANNOTATIONS_FOR_FILES = ANNOTATIONS_FOR_PAGES.replace("x:Page) WHERE x.url", "x:File) WHERE x.uid").replace(
+    "RETURN x.url AS key", "RETURN x.uid AS key")
+
+FORGET_NOTE = "MATCH (n:Note {id: $id}) DETACH DELETE n RETURN count(*) AS n"
+FORGET_TAG = "MATCH (t:Tag {name: $tag}) DETACH DELETE t RETURN count(*) AS n"
+FORGET_PROJECT = "MATCH (p:Project {name: $project}) DETACH DELETE p RETURN count(*) AS n"
+
+
+def _untag_query(kind: str) -> str:
+    return f"MATCH (x:{kind} {{{_KEY[kind]}: $key}})-[r:TAGGED]->(:Tag {{name: $tag}}) DELETE r RETURN count(*) AS n"
+
+
+def _unproject_query(kind: str) -> str:
+    return (f"MATCH (:Project {{name: $project}})-[r:INCLUDES]->(x:{kind} {{{_KEY[kind]}: $key}}) "
+            "DELETE r RETURN count(*) AS n")
+
+
+# --------------------------------------------------------------------------- #
+# Read-only Cypher for agents
+# --------------------------------------------------------------------------- #
+
+#: Defense in depth only: the real guarantee is that agent queries run on a read_only connection,
+#: which Relate itself refuses to write through (WriteOnReadOnlyAccessDatabase).
+_WRITE_CLAUSE = re.compile(r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|FOREACH)\b", re.IGNORECASE)
+_STRING_OR_COMMENT = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`|//[^\n]*|/\*.*?\*/", re.DOTALL)
+MAX_CYPHER_ROWS = 500
+
+SCHEMA_EXAMPLES = (
+    ("Pages I reached from a search for 'graph'",
+     "MATCH (s:Search)-[:RESULTED_IN]->(r:Page)-[:NAVIGATED_TO]->(p:Page) "
+     "WHERE s.term CONTAINS 'graph' RETURN s.term, p.title, p.url LIMIT 20"),
+    ("Files downloaded from a domain",
+     "MATCH (p:Page {domain: 'github.com'})-[:DOWNLOADED]->(f:File) RETURN f.filename, p.url, f.downloaded_at"),
+    ("Two-hop trails ending in a PDF download, same session (timestamps are Unix seconds)",
+     "MATCH (a:Page)-[e1:NAVIGATED_TO]->(b:Page)-[d:DOWNLOADED]->(f:File) "
+     "WHERE f.mime_type = 'application/pdf' AND d.timestamp - e1.timestamp <= 1800 "
+     "RETURN a.title, b.title, f.filename"),
+    ("Everything the agent saved to a project",
+     "MATCH (p:Project {name: 'thesis'})-[:INCLUDES]->(x) OPTIONAL MATCH (n:Note)-[:ABOUT]->(x) "
+     "RETURN labels(x)[0], coalesce(x.title, x.filename), collect(n.text)"),
+)
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers (no SDK involved)
+# --------------------------------------------------------------------------- #
+
+def iso(ts: int | float | None) -> str | None:
+    """Unix seconds -> local ISO-8601 string (what an LLM / human wants to read)."""
+    if ts is None:
+        return None
+    return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+_RELATIVE = re.compile(r"^\s*(\d+)\s*(m|min|h|d|w)\s*(ago)?\s*$", re.IGNORECASE)
+
+
+def parse_when(value: str | None, *, now: float | None = None) -> int | None:
+    """
+    Agent-friendly time parsing -> Unix seconds.
+    Accepts ISO-8601 ('2026-12-07', '2026-12-07T14:00', '...Z', '...-05:00'; naive = local time),
+    'now', 'today', 'yesterday', or a relative amount like '24h', '7d', '2w', '90m'.
+    """
+    if value is None or not str(value).strip():
+        return None
+    v = str(value).strip().lower()
+    now = time.time() if now is None else now
+    if v == "now":
+        return int(now)
+    midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    if v == "today":
+        return int(midnight.timestamp())
+    if v == "yesterday":
+        return int((midnight - timedelta(days=1)).timestamp())
+    m = _RELATIVE.match(v)
+    if m:
+        unit = {"m": 60, "min": 60, "h": 3600, "d": 86_400, "w": 604_800}[m.group(2)]
+        return int(now - int(m.group(1)) * unit)
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(
+            f"Cannot read time {value!r}. Use ISO-8601 (2026-12-07 or 2026-12-07T14:00), "
+            "'today', 'yesterday', or a relative amount like '24h' / '7d'."
+        ) from exc
+    if dt.tzinfo is None:
+        dt = dt.astimezone()   # naive -> local time
+    return int(dt.timestamp())
+
+
+def check_read_only_cypher(query: str) -> str | None:
+    """Return an error message if `query` contains a write clause (outside strings/comments)."""
+    stripped = _STRING_OR_COMMENT.sub(" ", query)
+    m = _WRITE_CLAUSE.search(stripped)
+    if m:
+        return (f"Only read queries are allowed here (found {m.group(1).upper()}). "
+                "Use annotate / forget_annotation to save things.")
+    return None
+
+
+def _json_safe(value: Any) -> Any:
+    """Relate values (temporal, point, vector...) -> JSON-friendly."""
+    try:
+        json.dumps(value)
+        return value
+    except TypeError:
+        if isinstance(value, dict):
+            return {k: _json_safe(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_json_safe(v) for v in value]
+        return str(value)
+
+
+def _clip(text: str | None, n: int = 90) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _batched(rows: Iterable[dict], size: int = BATCH_SIZE) -> Iterator[list[dict]]:
+    batch: list[dict] = []
+    for row in rows:
+        batch.append(row)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+def _trail(urls: Sequence[str], titles: Sequence[str | None], ts: int | None) -> dict:
+    return {
+        "hops": len(urls) - 1,
+        "last_hop_at": iso(ts),
+        "pages": [{"title": _clip(t) or u, "url": u} for u, t in zip(urls, titles)],
+    }
+
+
+def _drop_subtrails(trails: list[dict], *, anchored_at_end: bool) -> list[dict]:
+    """
+    A 3-hop chain a->b->c->p also yields b->c->p and c->p. Those add no information,
+    so keep only chains that are not a suffix (anchored_at_end) / prefix of a longer one.
+    Input must be sorted longest-first.
+    """
+    kept: list[dict] = []
+    for t in trails:
+        urls = [p["url"] for p in t["pages"]]
+        redundant = False
+        for k in kept:
+            ku = [p["url"] for p in k["pages"]]
+            if len(ku) > len(urls) and (
+                ku[-len(urls):] == urls if anchored_at_end else ku[: len(urls)] == urls
+            ):
+                redundant = True
+                break
+        if not redundant:
+            kept.append(t)
+    return kept
+
+
+def _breadcrumb(trail: dict, *, mark: int | None = None, tail: str = "") -> str:
+    parts = [p["title"] for p in trail["pages"]]
+    if mark is not None:
+        parts[mark] = f"«{parts[mark]}»"
+    return " → ".join(parts) + tail
+
+
+# --------------------------------------------------------------------------- #
+# The Relate wrapper
+# --------------------------------------------------------------------------- #
+
+class Graph:
+    """Thin, typed facade over one Relate connection."""
+
+    def __init__(self, conn: "relate.Connection") -> None:
+        self._conn = conn
+
+    # -- raw access -------------------------------------------------------- #
+    def run(self, cypher: str, params: dict[str, Any] | None = None) -> list[dict]:
+        """Execute Cypher and return rows as plain dicts (nodes/rels -> dicts)."""
+        return [row.data() for row in self._conn.execute(cypher, params or {})]
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Group statements: all-or-nothing. Used so a sync and its watermark commit together."""
+        self._conn.autocommit = False
+        try:
+            yield
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+        finally:
+            self._conn.autocommit = True
+
+    # -- schema ------------------------------------------------------------ #
+    def ensure_schema(self) -> None:
+        for stmt in SCHEMA_STATEMENTS:
+            self.run(stmt)
+
+    # -- writes (used by sync.py) ------------------------------------------ #
+    def upsert_pages(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_PAGES, {"rows": batch})
+
+    def upsert_navigations(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_NAVIGATIONS, {"rows": batch})
+
+    def upsert_files(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_FILES, {"rows": batch})
+
+    def upsert_downloads(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_DOWNLOADS, {"rows": batch})
+
+    def upsert_searches(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_SEARCHES, {"rows": batch})
+
+    def get_last_visit_id(self, source: str) -> int:
+        rows = self.run(GET_SYNC_STATE, {"source": source})
+        return int(rows[0]["last_visit_id"]) if rows and rows[0]["last_visit_id"] is not None else 0
+
+    def set_last_visit_id(self, source: str, last_visit_id: int, synced_at: int) -> None:
+        self.run(SET_SYNC_STATE, {"source": source, "last_visit_id": last_visit_id, "synced_at": synced_at})
+
+    def stats(self) -> dict[str, int]:
+        return {name: int(self.run(q)[0]["n"]) for name, q in STATS}
+
+    # -- reads (used by the MCP server and the CLI) ------------------------ #
+    def find_file_origin(
+        self,
+        filename_query: str,
+        limit: int = 3,
+        trails_per_file: int = 3,
+        *,
+        include_context: bool = True,
+    ) -> dict:
+        """Trace downloaded files back up to MAX_HOPS navigation hops."""
+        needle = filename_query.strip().lower()
+        params = {
+            "needle": needle, "file_limit": limit,
+            "gap": SESSION_GAP_SECONDS, "slack": DOWNLOAD_SLACK_SECONDS,
+        }
+        rows = self.run(FIND_FILE_ORIGIN, params)
+        matched_via = "filename"
+        if not rows and include_context and needle:
+            rows = self.run(FIND_FILE_BY_CONTEXT, params)
+            matched_via = "graph_context"
+
+        files: dict[str, dict] = {}
+        for r in rows:
+            if r["uid"] not in files and len(files) >= limit:
+                continue
+            f = files.setdefault(r["uid"], {
+                "file": {
+                    "filename": r["filename"], "path": r["path"], "mime_type": r["mime_type"],
+                    "downloaded_at": iso(r["downloaded_at"]), "download_url": r["source_url"],
+                },
+                "downloaded_from": None if r["page_url"] is None else {
+                    "title": _clip(r["page_title"]) or r["page_url"],
+                    "url": r["page_url"], "domain": r["page_domain"],
+                },
+                "matched_via": matched_via,
+                "_trails": [],
+            })
+            if r["urls"]:  # NULL when the source page has no recorded predecessor
+                f["_trails"].append(_trail(r["urls"], r["titles"], r["ts"]))
+
+        matches = []
+        for f in files.values():
+            trails = _drop_subtrails(f.pop("_trails"), anchored_at_end=True)[:trails_per_file]
+            for t in trails:
+                t["breadcrumb"] = _breadcrumb(t, tail=f"  ⬇  {f['file']['filename']}")
+            f["trails"] = trails
+            if f["downloaded_from"] is None:
+                f["note"] = "The browser did not record which page this file was downloaded from."
+            elif not trails:
+                f["note"] = "No earlier page recorded in the same session (typed URL, new tab or bookmark)."
+            f["_uid"] = next(k for k, v in files.items() if v is f)
+            matches.append(f)
+
+        # Connected context: what was searched along each trail, and what the agent saved before.
+        self._attach_search_terms([t for m in matches for t in m["trails"]])
+        notes_f = self.annotations_for([m["_uid"] for m in matches], kind="File")
+        notes_p = self.annotations_for([m["downloaded_from"]["url"] for m in matches if m["downloaded_from"]])
+        for m in matches:
+            uid = m.pop("_uid")
+            ann = notes_f.get(uid) or (notes_p.get(m["downloaded_from"]["url"]) if m["downloaded_from"] else None)
+            if ann:
+                m["agent_memory"] = ann
+        return {"query": filename_query, "matches": matches}
+
+    def export_graph(
+        self,
+        max_pages: int = 400,
+        max_files: int = 150,
+        query: str | None = None,
+        *,
+        max_stories: int = 60,
+        pages_per_story: int = 30,
+    ) -> dict:
+        """
+        Export a story-oriented snapshot for the interactive HTML viewer.
+
+        A story is ONE browsing session (consecutive activity with no gap > SESSION_GAP_SECONDS),
+        the same rule the agent tools use. Node ids are scoped per session ("s3|<url>"), so a
+        page visited in several sessions (mail, a search engine) appears once per story instead
+        of gluing unrelated days into one giant blob.
+
+        Budgets: the newest `max_stories` sessions, at most `pages_per_story` pages each (pages on
+        a path to a download or starting from a search are kept first), and `max_pages` /
+        `max_files` overall. Search-results pages are relabelled with the query (🔍 "term").
+        If `query` is given, only sessions whose pages, files or searches match it are kept.
+        """
+        nav_rows = self.run(EXPORT_NAVIGATIONS, {"limit": max(max_pages * 15, 3_000)})
+        dl_rows = self.run(EXPORT_DOWNLOADS, {"limit": max(max_files * 3, 300)})
+
+        # 1. Split activity into sessions on a single time axis (oldest first).
+        events = [("nav", int(r["timestamp"] or 0), r) for r in nav_rows if r["src"] != r["dst"]]
+        events += [("dl", int(r["timestamp"] or r["downloaded_at"] or 0), r) for r in dl_rows]
+        events.sort(key=lambda ev: ev[1])
+        sessions: list[dict[str, Any]] = []
+        for kind, ts, r in events:
+            if not sessions or ts - sessions[-1]["end"] > SESSION_GAP_SECONDS:
+                sessions.append({"start": ts, "end": ts, "navs": [], "dls": []})
+            s = sessions[-1]
+            s["end"] = max(s["end"], ts)
+            s["navs" if kind == "nav" else "dls"].append(r)
+
+        all_urls = {r["src"] for r in nav_rows} | {r["dst"] for r in nav_rows} | {r["src"] for r in dl_rows}
+        terms = self._search_terms_for(list(all_urls))
+        needle = (query or "").strip().lower()
+
+        nodes_out: list[dict[str, Any]] = []
+        edges_out: list[dict[str, Any]] = []
+        used_pages = used_files = stories_kept = 0
+
+        for idx in range(len(sessions) - 1, -1, -1):            # newest session first
+            if stories_kept >= max_stories or used_pages >= max_pages:
+                break
+            s = sessions[idx]
+            pages: dict[str, dict[str, Any]] = {}
+            files: dict[str, dict[str, Any]] = {}
+            edges: list[tuple[str, str, str, dict]] = []
+
+            def page(url: str, title: str | None, domain: str | None, last_visit: int | None) -> None:
+                if url not in pages:
+                    t = terms.get(url)
+                    pages[url] = {
+                        "kind": "page", "url": url, "domain": domain or "",
+                        "title": f'🔍 "{t[0]}"' if t else (title or url),
+                        "search_terms": t or [],
+                        "ts": int(last_visit or 0), "timestamp": iso(last_visit),
+                    }
+
+            for r in s["navs"]:
+                page(r["src"], r["src_title"], r["src_domain"], r["src_last_visit"])
+                page(r["dst"], r["dst_title"], r["dst_domain"], r["dst_last_visit"])
+                edges.append((r["src"], r["dst"], "NAVIGATED_TO", r))
+            for r in s["dls"]:
+                page(r["src"], r["src_title"], r["src_domain"], r["src_last_visit"])
+                fid = f"file:{r['dst']}"
+                files[fid] = {
+                    "kind": "file", "title": r["filename"], "path": r["path"],
+                    "mime_type": r["mime_type"], "url": r["source_url"],
+                    "domain": r["src_domain"] or "download",
+                    "ts": int(r["downloaded_at"] or r["timestamp"] or 0),
+                    "timestamp": iso(r["downloaded_at"] or r["timestamp"]),
+                }
+                edges.append((r["src"], fid, "DOWNLOADED", r))
+
+            if needle:
+                blob = " ".join(
+                    f"{p['title']} {p['url']} {' '.join(p['search_terms'])}" for p in pages.values()
+                ) + " " + " ".join(f"{f['title']} {f['path']}" for f in files.values())
+                if needle not in blob.lower():
+                    continue
+
+            # 2. Trim big sessions: keep pages leading to downloads / starting from searches first.
+            hidden = 0
+            if len(pages) > pages_per_story:
+                back: dict[str, set[str]] = {}
+                for a, b, _, _ in edges:
+                    back.setdefault(b, set()).add(a)
+                keep: list[str] = []
+                frontier = [a for a, b, k, _ in edges if k == "DOWNLOADED"]
+                frontier += [u for u, p in pages.items() if p["search_terms"]]
+                seen: set[str] = set()
+                while frontier and len(keep) < pages_per_story:
+                    u = frontier.pop(0)
+                    if u in seen or u not in pages:
+                        continue
+                    seen.add(u)
+                    keep.append(u)
+                    frontier.extend(back.get(u, ()))
+                degree: dict[str, int] = {}
+                for a, b, _, _ in edges:
+                    degree[a] = degree.get(a, 0) + 1
+                    degree[b] = degree.get(b, 0) + 1
+                for u in sorted(pages, key=lambda u: degree.get(u, 0), reverse=True):
+                    if len(keep) >= pages_per_story:
+                        break
+                    if u not in seen:
+                        seen.add(u)
+                        keep.append(u)
+                hidden = len(pages) - len(keep)
+                pages = {u: pages[u] for u in keep}
+            if used_files + len(files) > max_files and files:
+                continue
+
+            sid = f"s{idx}"
+            local: dict[str, str] = {}
+            story_nodes: list[dict[str, Any]] = []
+            for key, n in [*pages.items(), *files.items()]:
+                nid = f"{sid}|{key}"
+                local[key] = nid
+                label_src = n["title"] or n.get("domain") or key
+                story_nodes.append({**n, "id": nid, "story": sid,
+                                    "label": _clip(label_src, 52 if n["kind"] == "page" else 42)})
+            story_edges = []
+            seen_edges: set[tuple[str, str, str]] = set()
+            for a, b, kind, r in edges:
+                if a not in local or b not in local or (a, b, kind) in seen_edges:
+                    continue
+                seen_edges.add((a, b, kind))
+                ts = int(r["timestamp"] or 0)
+                story_edges.append({
+                    "source": local[a], "target": local[b], "kind": kind,
+                    "transition": r["transition"] if kind == "NAVIGATED_TO" else "download",
+                    "ts": ts, "timestamp": iso(ts),
+                })
+            if not story_edges:
+                continue
+            if hidden:
+                for n in story_nodes:
+                    n["story_hidden_pages"] = hidden
+            nodes_out.extend(story_nodes)
+            edges_out.extend(story_edges)
+            used_pages += len(pages)
+            used_files += len(files)
+            stories_kept += 1
+
+        # 3. Degree & heat so the UI can highlight hubs (computed inside each story).
+        deg_in = {n["id"]: 0 for n in nodes_out}
+        deg_out = dict(deg_in)
+        dl_out = dict(deg_in)
+        for e in edges_out:
+            deg_out[e["source"]] += 1
+            deg_in[e["target"]] += 1
+            if e["kind"] == "DOWNLOADED":
+                dl_out[e["source"]] += 1
+        for n in nodes_out:
+            d = deg_in[n["id"]] + deg_out[n["id"]]
+            n.update(in_degree=deg_in[n["id"]], out_degree=deg_out[n["id"]], degree=d,
+                     heat=d + 3 * dl_out[n["id"]] + (2 if n["kind"] == "file" else 0))
+
+        return {
+            "query": query or "",
+            "stats": self.stats(),
+            "sessions_total": len(sessions),
+            "sessions_shown": stories_kept,
+            "top_domains": self.top_connected_domains(limit=10)["domains"],
+            "nodes": nodes_out,
+            "edges": edges_out,
+        }
+
+    def trace_research_session(self, keyword: str, limit: int = 5, trails: int = 3) -> dict:
+        """For pages matching `keyword`: what led to them, what followed, and files they produced."""
+        words = [w for w in keyword.lower().split() if w]
+        if not words:
+            return {"keyword": keyword, "matches": []}
+        seeds = self.run(FIND_SEED_PAGES, {"words": words, "limit": limit})
+        params_trails = {"gap": SESSION_GAP_SECONDS, "limit": 25}
+        matches = []
+        for s in seeds:
+            before = [_trail(r["urls"], r["titles"], r["ts"])
+                      for r in self.run(TRAILS_BEFORE_PAGE, {"url": s["url"], **params_trails})]
+            after = [_trail(r["urls"], r["titles"], r["ts"])
+                     for r in self.run(TRAILS_AFTER_PAGE, {"url": s["url"], **params_trails})]
+            before = _drop_subtrails(before, anchored_at_end=True)[:trails]
+            after = _drop_subtrails(after, anchored_at_end=False)[:trails]
+            for t in before:
+                t["breadcrumb"] = _breadcrumb(t, mark=-1)
+            for t in after:
+                t["breadcrumb"] = _breadcrumb(t, mark=0)
+            files = self.run(FILES_FROM_PAGE, {"url": s["url"], "limit": 5})
+            matches.append({
+                "page": {"title": _clip(s["title"]) or s["url"], "url": s["url"],
+                         "domain": s["domain"], "last_visit": iso(s["last_visit"])},
+                "came_from": before,
+                "led_to": after,
+                "downloads": [{"filename": f["filename"], "mime_type": f["mime_type"],
+                               "downloaded_at": iso(f["downloaded_at"])} for f in files],
+            })
+        self._attach_search_terms([t for m in matches for t in (*m["came_from"], *m["led_to"])])
+        ann = self.annotations_for([m["page"]["url"] for m in matches])
+        searched = self._search_terms_for([m["page"]["url"] for m in matches])
+        for m in matches:
+            if m["page"]["url"] in searched:
+                m["page"]["is_results_for"] = searched[m["page"]["url"]]
+            if m["page"]["url"] in ann:
+                m["agent_memory"] = ann[m["page"]["url"]]
+        return {"keyword": keyword, "matches": matches}
+
+    def top_connected_domains(self, limit: int = 10) -> dict:
+        """
+        Rank domains by how much they act as bridges. Signals (all session-bounded):
+          direct_downloads   - files downloaded from the domain itself
+          gateway_downloads  - files downloaded one hop after leaving this domain
+          bridge_paths       - times the domain sat in the middle of a cross-domain chain
+        bridge_score = bridge_paths + DOWNLOAD_WEIGHT * (direct + gateway)   (a heuristic)
+        """
+        p = {"gap": SESSION_GAP_SECONDS, "slack": DOWNLOAD_SLACK_SECONDS}
+        stats: dict[str, dict[str, int]] = {}
+        for query, key in ((DOMAIN_DIRECT_DOWNLOADS, "direct_downloads"),
+                           (DOMAIN_GATEWAY_DOWNLOADS, "gateway_downloads"),
+                           (DOMAIN_BRIDGE_PATHS, "bridge_paths")):
+            for r in self.run(query, p):
+                stats.setdefault(r["domain"], {
+                    "direct_downloads": 0, "gateway_downloads": 0, "bridge_paths": 0,
+                })[key] = int(r[key])
+        ranked = []
+        for domain, s in stats.items():
+            score = s["bridge_paths"] + DOWNLOAD_WEIGHT * (s["direct_downloads"] + s["gateway_downloads"])
+            ranked.append({"domain": domain, **s, "bridge_score": score})
+        ranked.sort(key=lambda d: d["bridge_score"], reverse=True)
+        return {"domains": ranked[:limit]}
+
+
+    # -- search context ------------------------------------------------------ #
+    def _search_terms_for(self, urls: Sequence[str]) -> dict[str, list[str]]:
+        urls = sorted(set(u for u in urls if u))
+        if not urls:
+            return {}
+        return {r["url"]: sorted(r["terms"]) for r in self.run(SEARCHES_FOR_URLS, {"urls": urls})}
+
+    def _attach_search_terms(self, trails: list[dict]) -> None:
+        """Mark trail pages that are search-results pages and prefix the breadcrumb with the query."""
+        terms = self._search_terms_for([p["url"] for t in trails for p in t["pages"]])
+        for t in trails:
+            found: list[str] = []
+            for p in t["pages"]:
+                if p["url"] in terms:
+                    p["search_terms"] = terms[p["url"]]
+                    found.extend(x for x in terms[p["url"]] if x not in found)
+            if found:
+                t["searched_for"] = found
+                t["breadcrumb"] = "🔍 " + " / ".join(f'"{x}"' for x in found) + " → " + t["breadcrumb"]
+
+    def find_searches(self, keyword: str, limit: int = 5) -> dict:
+        """Searches containing all words of `keyword`, and where each one led (same session)."""
+        words = [w for w in keyword.lower().split() if w]
+        if not words:
+            return {"keyword": keyword, "searches": []}
+        rows = self.run(FIND_SEARCHES, {"words": words, "limit": limit * 3})
+        out: list[dict] = []
+        seen: set[str] = set()
+        for r in rows:
+            if r["term"] in seen:
+                continue
+            seen.add(r["term"])
+            after = [_trail(x["urls"], x["titles"], x["ts"]) for x in
+                     self.run(TRAILS_AFTER_PAGE, {"url": r["url"], "gap": SESSION_GAP_SECONDS, "limit": 25})]
+            after = _drop_subtrails(after, anchored_at_end=False)[:3]
+            downloads: list[dict] = []
+            for t in after:
+                t["breadcrumb"] = f'🔍 "{r["term"]}" → ' + _breadcrumb(t)
+                for pg in t["pages"]:
+                    for f in self.run(FILES_FROM_PAGE, {"url": pg["url"], "limit": 3}):
+                        item = {"filename": f["filename"], "path": f["path"],
+                                "downloaded_at": iso(f["downloaded_at"]), "from_page": pg["title"]}
+                        if item not in downloads:
+                            downloads.append(item)
+            out.append({"term": r["term"], "searched_at": iso(r["last_used"]),
+                        "results_page": r["url"], "led_to": after, "downloads": downloads})
+            if len(out) >= limit:
+                break
+        return {"keyword": keyword, "searches": out}
+
+    # -- timeline ------------------------------------------------------------ #
+    def timeline(self, start: str | None = None, end: str | None = None, limit: int = 10) -> dict:
+        """Group browsing between `start` and `end` into sessions (gap > SESSION_GAP_SECONDS = new one)."""
+        end_ts = parse_when(end) or int(time.time())
+        start_ts = parse_when(start) or end_ts - 86_400
+        if start_ts >= end_ts:
+            return {"error": "start must be before end"}
+        max_rows = 5_000
+        navs = self.run(TIMELINE_NAVIGATIONS, {"start": start_ts, "end": end_ts, "max_rows": max_rows})
+        dls = self.run(TIMELINE_DOWNLOADS, {"start": start_ts, "end": end_ts})
+
+        sessions: list[dict] = []
+        for e in navs:
+            if not sessions or e["ts"] - sessions[-1]["end"] > SESSION_GAP_SECONDS:
+                sessions.append({"start": e["ts"], "end": e["ts"], "pages": {}, "downloads": []})
+            s = sessions[-1]
+            s["end"] = e["ts"]
+            for url, title, dom in ((e["src"], e["src_title"], e["src_domain"]),
+                                    (e["dst"], e["dst_title"], e["dst_domain"])):
+                s["pages"].setdefault(url, {"title": _clip(title) or url, "url": url, "domain": dom or ""})
+        for d in dls:
+            home = None
+            for s in sessions:
+                if s["start"] - SESSION_GAP_SECONDS <= d["ts"] <= s["end"] + SESSION_GAP_SECONDS:
+                    home = s
+            if home is None:
+                home = {"start": d["ts"], "end": d["ts"], "pages": {}, "downloads": []}
+                sessions.append(home)
+            home["pages"].setdefault(d["page_url"], {"title": _clip(d["page_title"]) or d["page_url"],
+                                                    "url": d["page_url"], "domain": d["domain"] or ""})
+            home["downloads"].append({"filename": d["filename"], "path": d["path"], "at": iso(d["ts"])})
+        sessions.sort(key=lambda s: s["start"])
+
+        terms = self._search_terms_for([u for s in sessions for u in s["pages"]])
+        out: list[dict] = []
+        for s in sessions[-limit:]:
+            pages = list(s["pages"].values())
+            dom_count: dict[str, int] = {}
+            for p in pages:
+                if p["domain"]:
+                    dom_count[p["domain"]] = dom_count.get(p["domain"], 0) + 1
+            searched = []
+            for p in pages:
+                for t in terms.get(p["url"], []):
+                    if t not in searched:
+                        searched.append(t)
+            path = [p["title"] for p in pages[:8]]
+            summary = " → ".join(path) + (f" … (+{len(pages) - 8} more)" if len(pages) > 8 else "")
+            out.append({
+                "start": iso(s["start"]), "end": iso(s["end"]),
+                "minutes": round((s["end"] - s["start"]) / 60, 1),
+                "pages_visited": len(pages),
+                "top_domains": sorted(dom_count, key=dom_count.get, reverse=True)[:3],
+                "searched_for": searched,
+                "downloads": s["downloads"],
+                "summary": summary,
+                "pages": pages[:12],
+            })
+        return {
+            "from": iso(start_ts), "to": iso(end_ts),
+            "sessions_found": len(sessions), "sessions": out,
+            **({"note": f"Window has more than {max_rows} navigations; narrow it for full detail."}
+               if len(navs) >= max_rows else {}),
+        }
+
+    # -- connections ----------------------------------------------------------- #
+    def resolve(self, text: str, kinds: Sequence[str] = ("Page", "File", "Search"), limit: int = 5) -> list[dict]:
+        """Candidates for a free-text reference (URL, file name, title words or search term). Exact first."""
+        raw = text.strip()
+        params = {"raw": raw, "needle": raw.lower(), "limit": limit}
+        queries = {"Page": RESOLVE_PAGES, "File": RESOLVE_FILES, "Search": RESOLVE_SEARCHES}
+        found: list[dict] = []
+        for k in kinds:
+            found.extend(self.run(queries[k], params))
+        found.sort(key=lambda r: (not r["exact"], -(r["ts"] or 0)))
+        return [{"kind": r["kind"], "key": r["key"], "title": _clip(r["title"]) or r["key"],
+                 "location": r["location"], "exact": bool(r["exact"]), "when": iso(r["ts"])} for r in found]
+
+    def find_connection(self, a: str, b: str, max_hops: int = 6) -> dict:
+        """Shortest chain of navigations / downloads / searches linking two things, in any direction."""
+        ends = []
+        for label, text in (("from", a), ("to", b)):
+            cands = self.resolve(text)
+            if not cands:
+                return {"error": f"Nothing in the graph matches {label}={text!r}."}
+            ends.append(cands)
+        src, dst = ends[0][0], ends[1][0]
+        if (src["kind"], src["key"]) == (dst["kind"], dst["key"]):
+            return {"error": "Both ends resolve to the same node; be more specific.",
+                    "from_candidates": ends[0], "to_candidates": ends[1]}
+        rows = self.run(_shortest_path_query(src["kind"], dst["kind"], max_hops), {"a": src["key"], "b": dst["key"]})
+        base = {"from": src, "to": dst,
+                "from_alternatives": ends[0][1:3], "to_alternatives": ends[1][1:3]}
+        if not rows:
+            return {**base, "connected": False,
+                    "note": f"No chain of at most {max_hops} hops links them."}
+        nodes, rels = rows[0]["nodes"], rows[0]["rels"]
+        icon = {"Search": "🔍 ", "File": "📄 ", "Page": ""}
+        parts = [icon[nodes[0]["kind"]] + (_clip(nodes[0]["title"]) or nodes[0]["key"])]
+        steps = []
+        for i, r in enumerate(rels):
+            forward = r["src"] == nodes[i]["key"]
+            nxt = nodes[i + 1]
+            parts.append((" → " if forward else " ← ") + icon[nxt["kind"]] + (_clip(nxt["title"]) or nxt["key"]))
+            steps.append({"type": r["type"], "direction": "forward" if forward else "backward",
+                          "at": iso(r["ts"]), "from": nodes[i]["key"], "to": nxt["key"]})
+        stamps = [r["ts"] for r in rels if r["ts"] is not None]
+        span = (max(stamps) - min(stamps)) if stamps else 0
+        return {**base, "connected": True, "hops": len(rels),
+                "breadcrumb": "".join(parts),
+                "time_span_hours": round(span / 3600, 1),
+                "single_session": span <= SESSION_GAP_SECONDS * max(1, len(rels)),
+                "steps": steps}
+
+    # -- raw read-only Cypher for agents -------------------------------------- #
+    def run_read_only(self, query: str, params: dict | None = None, limit: int = 100) -> dict:
+        err = check_read_only_cypher(query)
+        if err:
+            return {"error": err}
+        limit = max(1, min(int(limit), MAX_CYPHER_ROWS))
+        try:
+            cur = self._conn.execute(query, params or {})
+            rows = []
+            truncated = False
+            for i, row in enumerate(cur):
+                if i >= limit:
+                    truncated = True
+                    break
+                rows.append(_json_safe(row.data()))
+        except relate.RelateError as exc:
+            return {"error": f"Cypher error: {exc}"}
+        return {"rows": rows, "row_count": len(rows), "truncated": truncated}
+
+    def schema_info(self) -> dict:
+        labels = [r["label"] for r in self.run("CALL db.labels() YIELD label RETURN label")]
+        node_counts, props = {}, {}
+        for lb in labels:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lb):
+                continue
+            node_counts[lb] = int(self.run(f"MATCH (n:{lb}) RETURN count(n) AS n")[0]["n"])
+            sample = self.run(f"MATCH (n:{lb}) RETURN keys(n) AS k LIMIT 25")
+            props[lb] = sorted({k for r in sample for k in r["k"]})
+        rels = {r["t"]: int(r["c"]) for r in self.run("MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS c")}
+        return {
+            "node_labels": node_counts,
+            "node_properties": props,
+            "relationship_types": rels,
+            "patterns": [
+                "(:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition}]->(:Page)",
+                "(:Page)-[:DOWNLOADED {timestamp}]->(:File)",
+                "(:Search)-[:RESULTED_IN]->(:Page)",
+                "(:Note)-[:ABOUT]->(:Page|:File)",
+                "(:Page|:File)-[:TAGGED]->(:Tag)",
+                "(:Project)-[:INCLUDES {added_at}]->(:Page|:File)",
+            ],
+            "conventions": [
+                "Timestamps are integer Unix seconds (UTC). 30 min = 1800.",
+                "One NAVIGATED_TO edge per real visit: the same link can repeat across months. When "
+                "following multi-hop chains, require each hop to be at-or-after the previous one and "
+                f"within {SESSION_GAP_SECONDS} s, or you will stitch unrelated days together.",
+                "Page.domain has 'www.' stripped. Search.term is lower-case with single spaces.",
+                f"run_cypher is read-only and returns at most {MAX_CYPHER_ROWS} rows; add LIMIT.",
+            ],
+            "examples": [{"question": q, "cypher": c} for q, c in SCHEMA_EXAMPLES],
+        }
+
+    # -- agent memory layer ------------------------------------------------- #
+    def _resolve_target(self, target: str) -> dict:
+        cands = self.resolve(target, kinds=("Page", "File"), limit=6)
+        exact = [c for c in cands if c["exact"]]
+        if len(exact) == 1:
+            return {"ok": exact[0]}
+        if len(cands) == 1:
+            return {"ok": cands[0]}
+        if not cands:
+            return {"error": f"No page or downloaded file matches {target!r}."}
+        return {"error": f"{target!r} is ambiguous; call again with an exact URL or file name.",
+                "candidates": cands}
+
+    def annotate(self, target: str, note: str = "", tags: Sequence[str] = (),
+                 project: str = "", project_description: str = "") -> dict:
+        note, project = note.strip(), project.strip()
+        tags = sorted({" ".join(t.lower().split()) for t in tags if t and t.strip()})
+        if not (note or tags or project):
+            return {"error": "Give at least one of note, tags or project."}
+        res = self._resolve_target(target)
+        if "error" in res:
+            return res
+        node = res["ok"]
+        kind, key, now = node["kind"], node["key"], int(time.time())
+        saved: dict[str, Any] = {"target": node}
+        with self.transaction():
+            if note:
+                nid = str(uuid.uuid4())
+                self.run(_annotate_note_query(kind), {"key": key, "id": nid, "text": note, "now": now})
+                saved["note_id"] = nid
+            if tags:
+                self.run(_annotate_tags_query(kind), {"key": key, "tags": tags})
+                saved["tags"] = tags
+            if project:
+                self.run(_annotate_project_query(kind), {"key": key, "project": project, "now": now,
+                                                         "description": project_description.strip()})
+                saved["project"] = project
+        return {"saved": saved}
+
+    def annotations_for(self, keys: Sequence[str], kind: str = "Page") -> dict[str, dict]:
+        keys = sorted(set(k for k in keys if k))
+        if not keys:
+            return {}
+        q = ANNOTATIONS_FOR_FILES if kind == "File" else ANNOTATIONS_FOR_PAGES
+        out = {}
+        for r in self.run(q, {"keys": keys}):
+            ann = {k: sorted(r[k]) for k in ("notes", "tags", "projects") if r[k]}
+            if ann:
+                out[r["key"]] = ann
+        return out
+
+    def recall(self, query: str = "", tag: str = "", project: str = "", limit: int = 20) -> dict:
+        """Everything the agent saved, optionally filtered; with graph-suggested additions for a project."""
+        items: dict[str, dict] = {}
+
+        def item(r: dict) -> dict:
+            return items.setdefault(r["key"], {"kind": r["kind"], "title": _clip(r["title"]) or r["key"],
+                                               "location": r["location"], "notes": [], "tags": [], "projects": []})
+        for r in self.run(RECALL_NOTES):
+            item(r)["notes"].append({"id": r["id"], "text": r["text"], "created_at": iso(r["created_at"])})
+        for r in self.run(RECALL_TAGS):
+            item(r)["tags"].append(r["tag"])
+        projects: dict[str, str] = {}
+        for r in self.run(RECALL_PROJECTS):
+            item(r)["projects"].append(r["project"])
+            projects[r["project"]] = r["description"] or ""
+
+        tag_n, proj_n, words = tag.strip().lower(), project.strip(), [w for w in query.lower().split() if w]
+
+        def keep(key: str, it: dict) -> bool:
+            if tag_n and tag_n not in it["tags"]:
+                return False
+            if proj_n and proj_n not in it["projects"]:
+                return False
+            hay = " ".join([key, it["title"], it["location"] or "", *it["tags"], *it["projects"],
+                            *(n["text"] for n in it["notes"])]).lower()
+            return all(w in hay for w in words)
+
+        hits = [it for k, it in items.items() if keep(k, it)]
+        hits.sort(key=lambda it: max([n["created_at"] or "" for n in it["notes"]] or [""]), reverse=True)
+        result: dict[str, Any] = {
+            "items": hits[:limit], "total": len(hits),
+            "all_projects": [{"name": k, "description": v} for k, v in sorted(projects.items())],
+            "all_tags": sorted({t for it in items.values() for t in it["tags"]}),
+        }
+        if proj_n:
+            result["suggested_additions"] = [
+                {"kind": r["kind"], "title": _clip(r["title"]) or r["key"], "location": r["location"],
+                 "linked_items": int(r["links"])}
+                for r in self.run(PROJECT_NEIGHBORS, {"project": proj_n, "limit": 10})
+            ]
+        return result
+
+    def forget(self, note_id: str = "", target: str = "", tag: str = "", project: str = "") -> dict:
+        """Remove agent annotations. Never touches pages, files, navigations or downloads."""
+        note_id, target, project = note_id.strip(), target.strip(), project.strip()
+        tag = " ".join(tag.lower().split())
+        with self.transaction():
+            if note_id:
+                n = self.run(FORGET_NOTE, {"id": note_id})
+                return {"removed_notes": int(n[0]["n"]) if n else 0}
+            if target:
+                res = self._resolve_target(target)
+                if "error" in res:
+                    return res
+                kind, key = res["ok"]["kind"], res["ok"]["key"]
+                if tag:
+                    n = self.run(_untag_query(kind), {"key": key, "tag": tag})
+                    return {"untagged": int(n[0]["n"]) if n else 0}
+                if project:
+                    n = self.run(_unproject_query(kind), {"key": key, "project": project})
+                    return {"removed_from_project": int(n[0]["n"]) if n else 0}
+                return {"error": "With target, also give tag or project to remove."}
+            if tag:
+                n = self.run(FORGET_TAG, {"tag": tag})
+                return {"deleted_tags": int(n[0]["n"]) if n else 0}
+            if project:
+                n = self.run(FORGET_PROJECT, {"project": project})
+                return {"deleted_projects": int(n[0]["n"]) if n else 0}
+        return {"error": "Give note_id, tag, project, or target plus tag/project."}
+
+
+# --------------------------------------------------------------------------- #
+# Connection factory
+# --------------------------------------------------------------------------- #
+
+def _connect(db_path: Path, read_only: bool, wait: float = LOCK_WAIT_SECONDS) -> "relate.Connection":
+    """relate.connect() with retry-on-lock (Relate raises OperationalError 'storage locked')."""
+    deadline = time.monotonic() + wait
+    delay = 0.05
+    while True:
+        try:
+            return relate.connect(str(db_path), read_only=read_only)
+        except relate.RelateError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if time.monotonic() >= deadline:
+                who = "a sync is probably running" if read_only else "another process is reading or syncing"
+                raise GraphLockedError(f"{db_path} is locked ({who}). Try again in a few seconds.") from exc
+            time.sleep(delay)
+            delay = min(delay * 2, 0.5)
+
+
+@contextmanager
+def open_graph(path: str | os.PathLike | None = None, *, read_only: bool = False) -> Iterator[Graph]:
+    """
+    Open the BrowserGraph database.
+
+    * writer (default): creates the file if needed and bootstraps the schema. Exclusive.
+    * read_only=True: used by the MCP server and `ask`. Many readers may coexist; the server
+      opens a fresh connection per tool call, so it always sees the latest sync and never
+      keeps a connection across threads (Relate connections are thread-affine).
+    """
+    db_path = resolve_db_path(path)
+    if read_only:
+        if not db_path.exists():
+            raise GraphNotFoundError(
+                f"No graph at {db_path}. Run `python cli.py sync` first (or set BROWSERGRAPH_DB)."
+            )
+    else:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = _connect(db_path, read_only)
+    try:
+        graph = Graph(conn)
+        if not read_only:
+            graph.ensure_schema()
+        yield graph
+    finally:
+        conn.close()

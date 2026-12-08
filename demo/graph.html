@@ -1,0 +1,1804 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BrowserGraph — Whiteboard</title>
+<style>
+  :root,
+  [data-theme="light"] {
+    color-scheme: light;
+    --canvas: #f5f6f9;
+    --surface: rgba(255, 255, 255, 0.94);
+    --surface-solid: #ffffff;
+    --surface-2: #f4f6fa;
+    --surface-3: #e9eef6;
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text: #181c2e;
+    --muted: #64708a;
+    --accent: #4262ff;
+    --accent-hover: #3250e5;
+    --accent-soft: #eef2ff;
+    --page: #4262ff;
+    --hot: #f97316;
+    --file: #10b981;
+    --nav: #9aa7bd;
+    --dl: #f59e0b;
+    --card-fill: #ffffff;
+    --card-stroke: #dfe5f0;
+    --grid-dot: rgba(100, 116, 139, 0.25);
+    --grid-iso: rgba(100, 116, 139, 0.065);
+    --vignette-in: rgba(255, 255, 255, 0.72);
+    --vignette-out: rgba(226, 232, 240, 0.35);
+    --shadow-float: 0 8px 28px rgba(15, 23, 42, 0.09), 0 2px 6px rgba(15, 23, 42, 0.05);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+    --open-bg: #f1f5f9;
+    --open-hover: #e0e7ff;
+    --pdf-bg: #fef2f2;
+    --pdf-border: #fecaca;
+    --hot-pill-bg: #fff7ed;
+    --hot-pill-border: #fed7aa;
+    --hot-pill-text: #c2410c;
+    --file-pill-bg: #ecfdf5;
+    --file-pill-border: #a7f3d0;
+    --file-pill-text: #047857;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #10131a;
+    --surface: rgba(24, 28, 38, 0.92);
+    --surface-solid: #181c26;
+    --surface-2: #202534;
+    --surface-3: #2a3044;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.17);
+    --text: #eef2fa;
+    --muted: #93a0b8;
+    --accent: #6382ff;
+    --accent-hover: #7994ff;
+    --accent-soft: rgba(99, 130, 255, 0.16);
+    --page: #6382ff;
+    --hot: #fb923c;
+    --file: #34d399;
+    --nav: #5c6b89;
+    --dl: #fbbf24;
+    --card-fill: #1b202e;
+    --card-stroke: #2c344a;
+    --grid-dot: rgba(148, 163, 184, 0.18);
+    --grid-iso: rgba(148, 163, 184, 0.045);
+    --vignette-in: rgba(30, 38, 56, 0.35);
+    --vignette-out: rgba(7, 9, 14, 0.65);
+    --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.28);
+    --open-bg: #252c3f;
+    --open-hover: #333d57;
+    --pdf-bg: rgba(220, 38, 38, 0.14);
+    --pdf-border: rgba(239, 68, 68, 0.35);
+    --hot-pill-bg: rgba(249, 115, 22, 0.16);
+    --hot-pill-border: rgba(249, 115, 22, 0.35);
+    --hot-pill-text: #fdba74;
+    --file-pill-bg: rgba(16, 185, 129, 0.16);
+    --file-pill-border: rgba(16, 185, 129, 0.35);
+    --file-pill-text: #6ee7b7;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--canvas);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Full-bleed Miro whiteboard */
+  .board {
+    position: fixed;
+    inset: 0;
+    background-color: var(--canvas);
+    background-image:
+      radial-gradient(circle at 50% 42%, var(--vignette-in) 0%, var(--vignette-out) 100%),
+      linear-gradient(30deg, var(--grid-iso) 1px, transparent 1px),
+      linear-gradient(150deg, var(--grid-iso) 1px, transparent 1px),
+      radial-gradient(var(--grid-dot) 1.15px, transparent 1.15px);
+    background-size: 100% 100%, 48px 83px, 48px 83px, 24px 24px;
+    transition: background-color 0.22s ease;
+  }
+  svg#svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  svg#svg.dragging { cursor: grabbing; }
+
+  /* Floating islands (Miro UI chrome) */
+  .island {
+    position: fixed;
+    background: var(--surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    border-radius: 14px;
+    z-index: 10;
+    transition: background 0.2s, border-color 0.2s, transform 0.2s, opacity 0.2s;
+  }
+
+  /* Top-left brand + panel toggle + search */
+  .bar-tl {
+    top: 14px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+  }
+  .logo-dot {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #4262ff 0%, #6382ff 100%);
+    color: #fff;
+    font-weight: 800;
+    font-size: 13px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .brand-name {
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: -0.02em;
+    padding-right: 4px;
+  }
+  .divider-v {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+  }
+  .search-input {
+    width: 210px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+    transition: all 0.15s;
+  }
+  .search-input:focus {
+    width: 260px;
+    background: var(--surface-solid);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  /* Top-center story controls */
+  .bar-tc {
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  @media (max-width: 1180px) {
+    .bar-tc { left: auto; right: 14px; transform: none; }
+    .bar-tr { top: 68px !important; }
+  }
+
+  /* Top-right actions + theme switch */
+  .bar-tr {
+    top: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  /* Buttons & segmented pills */
+  .seg {
+    display: inline-flex;
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .seg button.active {
+    background: var(--surface-solid);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  button, .btn-link, select {
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 6px 10px;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.14s ease;
+  }
+  button:hover, .btn-link:hover { background: var(--surface-2); }
+  select {
+    background: var(--surface-2);
+    border-color: var(--border);
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  button.primary, .btn-link.primary {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  button.primary:hover, .btn-link.primary:hover { background: var(--accent-hover); }
+  button.icon-btn {
+    padding: 6px 8px;
+    font-size: 14px;
+    line-height: 1;
+  }
+  button.icon-btn.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  /* Left floating drawer: Stories */
+  .drawer-left {
+    top: 68px;
+    left: 14px;
+    bottom: 62px;
+    width: 286px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .drawer-left.collapsed {
+    transform: translateX(-310px);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .drawer-head {
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .drawer-head h2 {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .count-pill {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface-2);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .story-list {
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+  }
+  .story-card {
+    background: var(--surface-solid);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+  }
+  .story-card:hover {
+    transform: translateY(-1px);
+    border-color: var(--border-strong);
+  }
+  .story-card.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  .story-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    margin-bottom: 7px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .story-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+  }
+  .pill {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .pill.hot { background: var(--hot-pill-bg); color: var(--hot-pill-text); border: 1px solid var(--hot-pill-border); }
+  .pill.file { background: var(--file-pill-bg); color: var(--file-pill-text); border: 1px solid var(--file-pill-border); }
+  .story-sources {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Right floating drawer: Tabbed Inspector */
+  .drawer-right {
+    top: 68px;
+    right: 14px;
+    bottom: 62px;
+    width: 312px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .drawer-right.collapsed {
+    transform: translateX(340px);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tabs button {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    justify-content: center;
+    font-size: 12px;
+    padding: 6px 8px;
+    color: var(--muted);
+  }
+  .tabs button.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .tab-body {
+    overflow-y: auto;
+    padding: 14px;
+    flex: 1;
+  }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin: 14px 0 7px;
+  }
+  .section-label:first-child { margin-top: 0; }
+  .detail-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0 0 6px;
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .meta {
+    font-size: 12px;
+    color: var(--muted);
+    word-break: break-all;
+    margin: 4px 0;
+    line-height: 1.45;
+  }
+  .meta a { color: var(--accent); text-decoration: none; }
+  .meta a:hover { text-decoration: underline; }
+  .open-row { margin: 10px 0 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .item-row:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .item-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .item-open {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+  .item-open:hover { background: var(--surface-solid); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .chip:hover, .chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .score {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .score.hot { color: var(--hot); font-weight: 700; }
+
+  /* Bottom floating bars (Miro style) */
+  .bar-bl {
+    left: 14px;
+    bottom: 14px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .bar-bc {
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--muted);
+    max-width: 440px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar-bc strong { color: var(--text); font-weight: 600; }
+  .bar-br {
+    right: 14px;
+    bottom: 14px;
+    padding: 4px 6px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .zoom-pct {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    min-width: 42px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* SVG Miro-style tactile 3D cards */
+  .edge { fill: none; stroke-opacity: 0.7; transition: opacity 0.15s, stroke 0.15s; }
+  .edge.nav { stroke: var(--nav); stroke-width: 2; }
+  .edge.dl { stroke: var(--dl); stroke-width: 2.3; stroke-dasharray: 6 4; }
+  .edge.dim { opacity: 0.13; }
+  .edge.hi { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.8; }
+  .edge.dl.hi { stroke: var(--dl); }
+
+  .node { cursor: pointer; transition: opacity 0.15s; }
+  .node.dim { opacity: 0.2; }
+  .node-box {
+    rx: 14;
+    ry: 14;
+    fill: var(--card-fill);
+    stroke: var(--card-stroke);
+    stroke-width: 1.3;
+    filter: url(#card-shadow);
+    transition: stroke 0.14s, fill 0.2s;
+  }
+  .node:hover .node-box {
+    stroke: var(--accent);
+    filter: url(#card-shadow-hover);
+  }
+  .node.selected .node-box {
+    stroke: var(--accent);
+    stroke-width: 2.4;
+    filter: url(#card-shadow-hover);
+  }
+  .node-accent { rx: 2.5; ry: 2.5; }
+  .node.page .node-accent { fill: var(--page); }
+  .node.file .node-accent { fill: var(--file); }
+  .node.hot .node-accent { fill: var(--hot); }
+  .node-title { font-size: 12.5px; font-weight: 600; fill: var(--text); pointer-events: none; }
+  .node-sub { font-size: 10.5px; fill: var(--muted); pointer-events: none; }
+  .node-open-btn { fill: var(--open-bg); rx: 7; }
+  .open-hit:hover .node-open-btn { fill: var(--open-hover); }
+  .file-icon-box { rx: 8; ry: 8; }
+  .file-icon-text { font-size: 9.5px; font-weight: 800; fill: #fff; text-anchor: middle; pointer-events: none; letter-spacing: 0.04em; }
+
+  /* Agent replay */
+  .node.agent .node-box { stroke: #8b5cf6; stroke-width: 2.8; filter: url(#card-shadow-hover); }
+  .node.agent .node-accent { fill: #8b5cf6; }
+  .edge.agent { stroke: #8b5cf6; stroke-opacity: 1; stroke-width: 3.2; }
+  .agent-head { margin-bottom: 10px; }
+  .agent-head h3 { margin: 0 0 4px; font-size: 14px; }
+  .agent-controls { display: flex; gap: 6px; margin: 8px 0 12px; }
+  .agent-controls button { flex: 1; justify-content: center; font-size: 12px; white-space: nowrap; flex-wrap: nowrap; gap: 4px; }
+  .agent-step {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 11px;
+    margin-bottom: 9px;
+    cursor: pointer;
+    background: var(--surface-solid);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .agent-step:hover { border-color: #8b5cf6; }
+  .agent-step.active { border-color: #8b5cf6; background: rgba(139, 92, 246, 0.08); }
+  .agent-q { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+  .agent-call {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #8b5cf6;
+    background: rgba(139, 92, 246, 0.08);
+    border-radius: 7px;
+    padding: 5px 7px;
+    word-break: break-word;
+    margin-bottom: 6px;
+  }
+  .agent-lines { margin: 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--muted); }
+  .agent-lines li { margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
+  .agent-step:not(.active) .agent-lines li:nth-child(n+4) { display: none; }
+  .agent-num { font-size: 10.5px; color: var(--muted); float: right; }
+  .kbd { font: 10.5px ui-monospace, Menlo, monospace; border: 1px solid var(--border-strong);
+         border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; margin: 0 1px; }
+
+  /* File previews & Lightbox */
+  .preview-box {
+    margin: 10px 0;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .preview-img {
+    display: block;
+    width: 100%;
+    max-height: 190px;
+    object-fit: cover;
+    cursor: zoom-in;
+    transition: transform 0.18s ease;
+  }
+  .preview-img:hover { transform: scale(1.02); }
+  .preview-caption {
+    font-size: 11px;
+    color: var(--muted);
+    padding: 6px 10px;
+    background: var(--surface-solid);
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+  }
+  .pdf-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    margin: 10px 0;
+    border-radius: 12px;
+    background: var(--pdf-bg);
+    border: 1px solid var(--pdf-border);
+  }
+  .pdf-badge {
+    width: 38px;
+    height: 44px;
+    border-radius: 8px;
+    background: #dc2626;
+    color: #fff;
+    font-weight: 800;
+    font-size: 11px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  dialog#lightbox {
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface-solid);
+    color: var(--text);
+    padding: 0;
+    max-width: min(92vw, 980px);
+    max-height: 90vh;
+    overflow: hidden;
+    box-shadow: var(--shadow-float);
+  }
+  dialog#lightbox::backdrop {
+    background: rgba(10, 14, 24, 0.55);
+    backdrop-filter: blur(6px);
+  }
+  .lb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .lb-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lb-body { padding: 16px; display: grid; place-items: center; background: var(--surface-2); }
+  .lb-body img { max-width: 100%; max-height: 72vh; border-radius: 10px; object-fit: contain; }
+  .lb-foot {
+    padding: 9px 16px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="board">
+  <svg id="svg" role="img" aria-label="Pizarra de historias de navegación">
+    <defs>
+      <filter id="card-shadow" x="-12%" y="-18%" width="124%" height="150%">
+        <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.10"/>
+        <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+      </filter>
+      <filter id="card-shadow-hover" x="-14%" y="-20%" width="128%" height="158%">
+        <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#4262ff" flood-opacity="0.18"/>
+        <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.08"/>
+      </filter>
+      <marker id="arrow-nav" viewBox="0 -5 10 10" refX="9" refY="0" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,-4L10,0L0,4" fill="#94a3b8"></path>
+      </marker>
+      <marker id="arrow-dl" viewBox="0 -5 10 10" refX="9" refY="0" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0,-4L10,0L0,4" fill="#f59e0b"></path>
+      </marker>
+      <clipPath id="thumb-clip">
+        <rect x="14" y="11" width="40" height="40" rx="8" ry="8"></rect>
+      </clipPath>
+    </defs>
+    <g id="viewport">
+      <g id="edges"></g>
+      <g id="nodes"></g>
+    </g>
+  </svg>
+</div>
+
+<!-- Top-Left Island -->
+<div class="island bar-tl">
+  <div class="logo-dot">O</div>
+  <span class="brand-name">Organ</span>
+  <div class="divider-v"></div>
+  <button id="toggle-left" class="icon-btn on" type="button" title="Mostrar u ocultar lista de historias">☰</button>
+  <input id="search" class="search-input" type="search" placeholder="Buscar tema, archivo o sitio…" aria-label="Buscar">
+</div>
+
+<!-- Top-Center Island -->
+<div class="island bar-tc">
+  <div class="seg" role="tablist">
+    <button id="btn-story" class="active" type="button">Una historia</button>
+    <button id="btn-all" type="button">Mapa general</button>
+  </div>
+  <select id="sort-select" aria-label="Ordenar historias">
+    <option value="recent">Más recientes</option>
+    <option value="hot">Más activas 🔥</option>
+    <option value="downloads">Con descargas 📄</option>
+    <option value="size">Más completas</option>
+  </select>
+  <button id="btn-open-story" class="primary" type="button">Abrir sitios ↗</button>
+</div>
+
+<!-- Top-Right Island -->
+<div class="island bar-tr">
+  <button id="toggle-right" class="icon-btn on" type="button" title="Mostrar u ocultar panel de detalles">◫</button>
+  <div class="divider-v"></div>
+  <button id="toggle-theme" class="icon-btn" type="button" title="Cambiar entre tema claro y oscuro">🌙</button>
+</div>
+
+<!-- Left Floating Drawer: Stories -->
+<aside class="island drawer-left" id="drawer-left" aria-label="Temas e historias">
+  <div class="drawer-head">
+    <h2>Temas e Historias</h2>
+    <span id="story-count" class="count-pill">0</span>
+  </div>
+  <div class="story-list" id="story-list"></div>
+</aside>
+
+<!-- Right Floating Drawer: Tabbed Details -->
+<aside class="island drawer-right" id="drawer-right" aria-label="Detalles">
+  <div class="tabs">
+    <button class="active" data-tab="details" type="button">Detalles</button>
+    <button data-tab="hot" type="button" title="Páginas clave">🔥 Clave</button>
+    <button data-tab="sources" type="button">🌐 Fuentes</button>
+    <button data-tab="agent" type="button" id="tab-btn-agent" hidden>🤖 Agente</button>
+  </div>
+  <div class="tab-body">
+    <div id="tab-details" class="tab-pane active">
+      <div id="inspector">
+        <p class="meta">Haz clic en cualquier tarjeta del lienzo para ver su recorrido y abrir el sitio.</p>
+      </div>
+    </div>
+    <div id="tab-hot" class="tab-pane">
+      <div class="section-label">Páginas más conectadas</div>
+      <ul class="item-list" id="hot-nodes"></ul>
+    </div>
+    <div id="tab-agent" class="tab-pane">
+      <div id="agent-panel"></div>
+    </div>
+    <div id="tab-sources" class="tab-pane">
+      <div class="section-label">Fuentes de esta vista</div>
+      <div class="chips" id="story-sources-chips"></div>
+      <div class="section-label">Sitios que más conectas</div>
+      <ul class="item-list" id="domains"></ul>
+    </div>
+  </div>
+</aside>
+
+<!-- Bottom-Left Legend -->
+<div class="island bar-bl">
+  <span><i class="dot" style="background:var(--page)"></i>Página</span>
+  <span><i class="dot" style="background:var(--hot)"></i>Destacada</span>
+  <span><i class="dot" style="background:var(--file);border-radius:3px"></i>Archivo</span>
+  <span class="meta" style="margin:0" title="Atajos de teclado"><span class="kbd">F</span>centrar <span class="kbd">J</span><span class="kbd">K</span>historias <span class="kbd">/</span>buscar <span class="kbd">Esc</span>limpiar</span>
+</div>
+
+<!-- Bottom-Center Active Story Pill -->
+<div class="island bar-bc" id="story-pill">
+  <strong id="pill-title">Organ</strong> · <span id="pill-sub">Doble clic para abrir</span>
+</div>
+
+<!-- Bottom-Right Miro Zoom Controls -->
+<div class="island bar-br">
+  <button id="zoom-out" class="icon-btn" type="button" title="Alejar">−</button>
+  <span id="zoom-pct" class="zoom-pct">100%</span>
+  <button id="zoom-in" class="icon-btn" type="button" title="Acercar">+</button>
+  <div class="divider-v"></div>
+  <button id="zoom-fit" class="icon-btn" type="button" title="Ajustar al lienzo">⊡</button>
+</div>
+
+<!-- Image Lightbox -->
+<dialog id="lightbox" aria-label="Vista previa de imagen">
+  <div class="lb-head">
+    <span class="lb-title" id="lb-title"></span>
+    <div style="display:flex;gap:6px">
+      <a id="lb-open" class="btn-link primary" href="#" target="_blank" rel="noopener noreferrer">Abrir archivo ↗</a>
+      <button id="lb-close" type="button">Cerrar ✕</button>
+    </div>
+  </div>
+  <div class="lb-body">
+    <img id="lb-img" alt="">
+  </div>
+  <div class="lb-foot">
+    <span id="lb-path" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+    <span id="lb-time"></span>
+  </div>
+</dialog>
+
+<script id="graph-data" type="application/json">{"query": "", "stats": {"pages": 32, "files": 6, "navigations": 28, "downloads": 6, "searches": 4, "notes": 1, "projects": 1}, "sessions_total": 8, "sessions_shown": 8, "top_domains": [{"domain": "github.com", "direct_downloads": 2, "gateway_downloads": 0, "bridge_paths": 1, "bridge_score": 11}, {"domain": "kaggle.com", "direct_downloads": 1, "gateway_downloads": 0, "bridge_paths": 1, "bridge_score": 6}, {"domain": "relatedb.ai", "direct_downloads": 0, "gateway_downloads": 1, "bridge_paths": 1, "bridge_score": 6}, {"domain": "billing.acme.io", "direct_downloads": 1, "gateway_downloads": 0, "bridge_paths": 0, "bridge_score": 5}, {"domain": "arxiv.org", "direct_downloads": 1, "gateway_downloads": 0, "bridge_paths": 0, "bridge_score": 5}, {"domain": "pypi.org", "direct_downloads": 1, "gateway_downloads": 0, "bridge_paths": 0, "bridge_score": 5}, {"domain": "reddit.com", "direct_downloads": 0, "gateway_downloads": 1, "bridge_paths": 0, "bridge_score": 5}, {"domain": "blog.inkpath.dev", "direct_downloads": 0, "gateway_downloads": 0, "bridge_paths": 2, "bridge_score": 2}, {"domain": "stackoverflow.com", "direct_downloads": 0, "gateway_downloads": 0, "bridge_paths": 2, "bridge_score": 2}, {"domain": "neo4j.com", "direct_downloads": 0, "gateway_downloads": 0, "bridge_paths": 1, "bridge_score": 1}], "nodes": [{"kind": "page", "url": "https://www.google.com/search?q=relate+cypher+shortestpath", "domain": "google.com", "title": "🔍 \"relate cypher shortestpath\"", "search_terms": ["relate cypher shortestpath"], "ts": 1796666807, "timestamp": "2026-12-07T13:06:47-05:00", "id": "s7|https://www.google.com/search?q=relate+cypher+shortestpath", "story": "s7", "label": "🔍 \"relate cypher shortestpath\"", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://relatedb.ai/docs/cypher", "domain": "relatedb.ai", "title": "Cypher support - Relate docs", "search_terms": [], "ts": 1796666832, "timestamp": "2026-12-07T13:07:12-05:00", "id": "s7|https://relatedb.ai/docs/cypher", "story": "s7", "label": "Cypher support - Relate docs", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://github.com/relatedb/relate/issues/212", "domain": "github.com", "title": "shortestPath with relationship filters · Issue #212", "search_terms": [], "ts": 1796667047, "timestamp": "2026-12-07T13:10:47-05:00", "id": "s7|https://github.com/relatedb/relate/issues/212", "story": "s7", "label": "shortestPath with relationship filters · Issue #212", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://stackoverflow.com/questions/77001234/cypher-shortestpath-filter", "domain": "stackoverflow.com", "title": "Cypher shortestPath with a filter - Stack Overflow", "search_terms": [], "ts": 1796667227, "timestamp": "2026-12-07T13:13:47-05:00", "id": "s7|https://stackoverflow.com/questions/77001234/cypher-shortestpath-filter", "story": "s7", "label": "Cypher shortestPath with a filter - Stack Overflow", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://www.google.com/search?q=sqlite+database+is+locked+python", "domain": "google.com", "title": "🔍 \"sqlite database is locked python\"", "search_terms": ["sqlite database is locked python"], "ts": 1796580407, "timestamp": "2026-12-06T13:06:47-05:00", "id": "s6|https://www.google.com/search?q=sqlite+database+is+locked+python", "story": "s6", "label": "🔍 \"sqlite database is locked python\"", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "domain": "stackoverflow.com", "title": "Python SQLite: database is locked - Stack Overflow", "search_terms": [], "ts": 1796580427, "timestamp": "2026-12-06T13:07:07-05:00", "id": "s6|https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "story": "s6", "label": "Python SQLite: database is locked - Stack Overflow", "in_degree": 1, "out_degree": 2, "degree": 3, "heat": 3}, {"kind": "page", "url": "https://docs.python.org/3/library/sqlite3.html", "domain": "docs.python.org", "title": "sqlite3 — DB-API 2.0 interface for SQLite databases", "search_terms": [], "ts": 1796580547, "timestamp": "2026-12-06T13:09:07-05:00", "id": "s6|https://docs.python.org/3/library/sqlite3.html", "story": "s6", "label": "sqlite3 — DB-API 2.0 interface for SQLite databases", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://pypi.org/project/aiosqlite/", "domain": "pypi.org", "title": "aiosqlite · PyPI", "search_terms": [], "ts": 1796580667, "timestamp": "2026-12-06T13:11:07-05:00", "id": "s6|https://pypi.org/project/aiosqlite/", "story": "s6", "label": "aiosqlite · PyPI", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://pypi.org/project/aiosqlite/#files", "domain": "pypi.org", "title": "aiosqlite · PyPI - Download files", "search_terms": [], "ts": 1796580717, "timestamp": "2026-12-06T13:11:57-05:00", "id": "s6|https://pypi.org/project/aiosqlite/#files", "story": "s6", "label": "aiosqlite · PyPI - Download files", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 5}, {"kind": "page", "url": "https://www.sqlite.org/wal.html", "domain": "sqlite.org", "title": "Write-Ahead Logging", "search_terms": [], "ts": 1796580907, "timestamp": "2026-12-06T13:15:07-05:00", "id": "s6|https://www.sqlite.org/wal.html", "story": "s6", "label": "Write-Ahead Logging", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "file", "title": "aiosqlite-0.21.0-py3-none-any.whl", "path": "/home/demo/Downloads/aiosqlite-0.21.0-py3-none-any.whl", "mime_type": "application/octet-stream", "url": "https://files.pythonhosted.org/packages/aiosqlite-0.21.0-py3-none-any.whl", "domain": "pypi.org", "ts": 1796580720, "timestamp": "2026-12-06T13:12:00-05:00", "id": "s6|file:custom:file-03a74fb444:guid-6", "story": "s6", "label": "aiosqlite-0.21.0-py3-none-any.whl", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "other", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://www.google.com/search?q=embedded+graph+database+for+agents", "domain": "google.com", "title": "🔍 \"embedded graph database for agents\"", "search_terms": ["embedded graph database for agents"], "ts": 1796494007, "timestamp": "2026-12-05T13:06:47-05:00", "id": "s5|https://www.google.com/search?q=embedded+graph+database+for+agents", "story": "s5", "label": "🔍 \"embedded graph database for agents\"", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://neo4j.com/blog/agentic-ai/meet-relate/", "domain": "neo4j.com", "title": "Meet Relate by Neo4j: An Embedded Database for AI Agents", "search_terms": [], "ts": 1796494047, "timestamp": "2026-12-05T13:07:27-05:00", "id": "s5|https://neo4j.com/blog/agentic-ai/meet-relate/", "story": "s5", "label": "Meet Relate by Neo4j: An Embedded Database for AI A…", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://relatedb.ai/", "domain": "relatedb.ai", "title": "Relate - embedded graph database", "search_terms": [], "ts": 1796494137, "timestamp": "2026-12-05T13:08:57-05:00", "id": "s5|https://relatedb.ai/", "story": "s5", "label": "Relate - embedded graph database", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://relatedb.ai/docs/python", "domain": "relatedb.ai", "title": "Relate for Python - docs", "search_terms": [], "ts": 1796494267, "timestamp": "2026-12-05T13:11:07-05:00", "id": "s5|https://relatedb.ai/docs/python", "story": "s5", "label": "Relate for Python - docs", "in_degree": 1, "out_degree": 2, "degree": 3, "heat": 3}, {"kind": "page", "url": "https://github.com/relatedb/relate/releases", "domain": "github.com", "title": "Releases · relatedb/relate", "search_terms": [], "ts": 1796494477, "timestamp": "2026-12-05T13:14:37-05:00", "id": "s5|https://github.com/relatedb/relate/releases", "story": "s5", "label": "Releases · relatedb/relate", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 5}, {"kind": "page", "url": "https://relatedb.ai/docs/cypher", "domain": "relatedb.ai", "title": "Cypher support - Relate docs", "search_terms": [], "ts": 1796666832, "timestamp": "2026-12-07T13:07:12-05:00", "id": "s5|https://relatedb.ai/docs/cypher", "story": "s5", "label": "Cypher support - Relate docs", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "file", "title": "relate-cli-linux-x86_64.tar.gz", "path": "/home/demo/Downloads/relate-cli-linux-x86_64.tar.gz", "mime_type": "application/gzip", "url": "https://github.com/relatedb/relate/releases/download/v1.5.0/relate-cli-linux-x86_64.tar.gz", "domain": "github.com", "ts": 1796494480, "timestamp": "2026-12-05T13:14:40-05:00", "id": "s5|file:custom:file-03a74fb444:guid-1", "story": "s5", "label": "relate-cli-linux-x86_64.tar.gz", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "archive", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://www.reddit.com/r/datasets/comments/1x2y3z/air_quality_bogota/", "domain": "reddit.com", "title": "Air quality data for Bogotá, hourly 2020-2026 : r/datasets", "search_terms": [], "ts": 1796407607, "timestamp": "2026-12-04T13:06:47-05:00", "id": "s4|https://www.reddit.com/r/datasets/comments/1x2y3z/air_quality_bogota/", "story": "s4", "label": "Air quality data for Bogotá, hourly 2020-2026 : r/d…", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://www.kaggle.com/datasets/openaq/bogota-air-quality", "domain": "kaggle.com", "title": "Bogotá Air Quality (OpenAQ) | Kaggle", "search_terms": [], "ts": 1796407727, "timestamp": "2026-12-04T13:08:47-05:00", "id": "s4|https://www.kaggle.com/datasets/openaq/bogota-air-quality", "story": "s4", "label": "Bogotá Air Quality (OpenAQ) | Kaggle", "in_degree": 1, "out_degree": 2, "degree": 3, "heat": 6}, {"kind": "page", "url": "https://docs.openaq.org/about/about", "domain": "docs.openaq.org", "title": "About OpenAQ - docs", "search_terms": [], "ts": 1796408007, "timestamp": "2026-12-04T13:13:27-05:00", "id": "s4|https://docs.openaq.org/about/about", "story": "s4", "label": "About OpenAQ - docs", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "file", "title": "bogota-air-quality.csv", "path": "/home/demo/Downloads/bogota-air-quality.csv", "mime_type": "text/csv", "url": "https://storage.googleapis.com/kaggle-data/bogota-air-quality.csv", "domain": "kaggle.com", "ts": 1796407730, "timestamp": "2026-12-04T13:08:50-05:00", "id": "s4|file:custom:file-03a74fb444:guid-5", "story": "s4", "label": "bogota-air-quality.csv", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "doc", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://news.ycombinator.com/", "domain": "news.ycombinator.com", "title": "Hacker News", "search_terms": [], "ts": 1796321207, "timestamp": "2026-12-03T13:06:47-05:00", "id": "s3|https://news.ycombinator.com/", "story": "s3", "label": "Hacker News", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://news.ycombinator.com/item?id=431337", "domain": "news.ycombinator.com", "title": "Local-first knowledge graphs | Hacker News", "search_terms": [], "ts": 1796321237, "timestamp": "2026-12-03T13:07:17-05:00", "id": "s3|https://news.ycombinator.com/item?id=431337", "story": "s3", "label": "Local-first knowledge graphs | Hacker News", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://blog.inkpath.dev/local-first-graphs", "domain": "blog.inkpath.dev", "title": "Why we moved our notes app to an embedded graph", "search_terms": [], "ts": 1796321297, "timestamp": "2026-12-03T13:08:17-05:00", "id": "s3|https://blog.inkpath.dev/local-first-graphs", "story": "s3", "label": "Why we moved our notes app to an embedded graph", "in_degree": 1, "out_degree": 2, "degree": 3, "heat": 3}, {"kind": "page", "url": "https://github.com/inkpath/inkpath", "domain": "github.com", "title": "inkpath/inkpath: local-first notes on a graph", "search_terms": [], "ts": 1796321507, "timestamp": "2026-12-03T13:11:47-05:00", "id": "s3|https://github.com/inkpath/inkpath", "story": "s3", "label": "inkpath/inkpath: local-first notes on a graph", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://github.com/inkpath/inkpath/releases/tag/v0.9.0", "domain": "github.com", "title": "Release v0.9.0 · inkpath/inkpath", "search_terms": [], "ts": 1796321587, "timestamp": "2026-12-03T13:13:07-05:00", "id": "s3|https://github.com/inkpath/inkpath/releases/tag/v0.9.0", "story": "s3", "label": "Release v0.9.0 · inkpath/inkpath", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 5}, {"kind": "page", "url": "https://neo4j.com/blog/agentic-ai/meet-relate/", "domain": "neo4j.com", "title": "Meet Relate by Neo4j: An Embedded Database for AI Agents", "search_terms": [], "ts": 1796494047, "timestamp": "2026-12-05T13:07:27-05:00", "id": "s3|https://neo4j.com/blog/agentic-ai/meet-relate/", "story": "s3", "label": "Meet Relate by Neo4j: An Embedded Database for AI A…", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "file", "title": "Inkpath-0.9.0-arm64.dmg", "path": "/home/demo/Downloads/Inkpath-0.9.0-arm64.dmg", "mime_type": "application/x-apple-diskimage", "url": "https://github.com/inkpath/inkpath/releases/download/v0.9.0/Inkpath-0.9.0-arm64.dmg", "domain": "github.com", "ts": 1796321590, "timestamp": "2026-12-03T13:13:10-05:00", "id": "s3|file:custom:file-03a74fb444:guid-4", "story": "s3", "label": "Inkpath-0.9.0-arm64.dmg", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "archive", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://www.google.com/search?q=hnsw+index+paper", "domain": "google.com", "title": "🔍 \"hnsw index paper\"", "search_terms": ["hnsw index paper"], "ts": 1796234807, "timestamp": "2026-12-02T13:06:47-05:00", "id": "s2|https://www.google.com/search?q=hnsw+index+paper", "story": "s2", "label": "🔍 \"hnsw index paper\"", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://arxiv.org/abs/2603.00123", "domain": "arxiv.org", "title": "[2603.00123] Hierarchical graphs for vector search", "search_terms": [], "ts": 1796234832, "timestamp": "2026-12-02T13:07:12-05:00", "id": "s2|https://arxiv.org/abs/2603.00123", "story": "s2", "label": "[2603.00123] Hierarchical graphs for vector search", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://arxiv.org/pdf/2603.00123", "domain": "arxiv.org", "title": "2603.00123.pdf", "search_terms": [], "ts": 1796234892, "timestamp": "2026-12-02T13:08:12-05:00", "id": "s2|https://arxiv.org/pdf/2603.00123", "story": "s2", "label": "2603.00123.pdf", "in_degree": 1, "out_degree": 2, "degree": 3, "heat": 6}, {"kind": "page", "url": "https://news.ycombinator.com/item?id=424242", "domain": "news.ycombinator.com", "title": "Show HN: vector search in 200 lines", "search_terms": [], "ts": 1796235207, "timestamp": "2026-12-02T13:13:27-05:00", "id": "s2|https://news.ycombinator.com/item?id=424242", "story": "s2", "label": "Show HN: vector search in 200 lines", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://github.com/example/tiny-hnsw", "domain": "github.com", "title": "example/tiny-hnsw", "search_terms": [], "ts": 1796235277, "timestamp": "2026-12-02T13:14:37-05:00", "id": "s2|https://github.com/example/tiny-hnsw", "story": "s2", "label": "example/tiny-hnsw", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}, {"kind": "file", "title": "2603.00123.pdf", "path": "/home/demo/Downloads/2603.00123.pdf", "mime_type": "application/pdf", "url": "https://arxiv.org/pdf/2603.00123", "domain": "arxiv.org", "ts": 1796234895, "timestamp": "2026-12-02T13:08:15-05:00", "id": "s2|file:custom:file-03a74fb444:guid-3", "story": "s2", "label": "2603.00123.pdf", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "pdf", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://mail.example.com/inbox", "domain": "mail.example.com", "title": "Inbox (3) - mail", "search_terms": [], "ts": 1795975607, "timestamp": "2026-11-29T13:06:47-05:00", "id": "s1|https://mail.example.com/inbox", "story": "s1", "label": "Inbox (3) - mail", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://billing.acme.io/login?next=invoices", "domain": "billing.acme.io", "title": "Acme Billing - Sign in", "search_terms": [], "ts": 1795975627, "timestamp": "2026-11-29T13:07:07-05:00", "id": "s1|https://billing.acme.io/login?next=invoices", "story": "s1", "label": "Acme Billing - Sign in", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://billing.acme.io/invoices", "domain": "billing.acme.io", "title": "Invoices - Acme Billing", "search_terms": [], "ts": 1795975677, "timestamp": "2026-11-29T13:07:57-05:00", "id": "s1|https://billing.acme.io/invoices", "story": "s1", "label": "Invoices - Acme Billing", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 2}, {"kind": "page", "url": "https://billing.acme.io/invoices/8841", "domain": "billing.acme.io", "title": "Invoice #8841 - Acme Billing", "search_terms": [], "ts": 1795975717, "timestamp": "2026-11-29T13:08:37-05:00", "id": "s1|https://billing.acme.io/invoices/8841", "story": "s1", "label": "Invoice #8841 - Acme Billing", "in_degree": 1, "out_degree": 1, "degree": 2, "heat": 5}, {"kind": "file", "title": "invoice-8841.pdf", "path": "/home/demo/Downloads/invoice-8841.pdf", "mime_type": "application/pdf", "url": "https://billing.acme.io/invoices/8841/download.pdf", "domain": "billing.acme.io", "ts": 1795975720, "timestamp": "2026-11-29T13:08:40-05:00", "id": "s1|file:custom:file-03a74fb444:guid-2", "story": "s1", "label": "invoice-8841.pdf", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 3, "file_kind": "pdf", "exists": false, "file_uri": ""}, {"kind": "page", "url": "https://relatedb.ai/", "domain": "relatedb.ai", "title": "Relate - embedded graph database", "search_terms": [], "ts": 1796494137, "timestamp": "2026-12-05T13:08:57-05:00", "id": "s0|https://relatedb.ai/", "story": "s0", "label": "Relate - embedded graph database", "in_degree": 0, "out_degree": 1, "degree": 1, "heat": 1}, {"kind": "page", "url": "https://relatedb.ai/docs/python", "domain": "relatedb.ai", "title": "Relate for Python - docs", "search_terms": [], "ts": 1796494267, "timestamp": "2026-12-05T13:11:07-05:00", "id": "s0|https://relatedb.ai/docs/python", "story": "s0", "label": "Relate for Python - docs", "in_degree": 1, "out_degree": 0, "degree": 1, "heat": 1}], "edges": [{"source": "s7|https://www.google.com/search?q=relate+cypher+shortestpath", "target": "s7|https://relatedb.ai/docs/cypher", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796666832, "timestamp": "2026-12-07T13:07:12-05:00"}, {"source": "s7|https://relatedb.ai/docs/cypher", "target": "s7|https://github.com/relatedb/relate/issues/212", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796667047, "timestamp": "2026-12-07T13:10:47-05:00"}, {"source": "s7|https://github.com/relatedb/relate/issues/212", "target": "s7|https://stackoverflow.com/questions/77001234/cypher-shortestpath-filter", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796667227, "timestamp": "2026-12-07T13:13:47-05:00"}, {"source": "s6|https://www.google.com/search?q=sqlite+database+is+locked+python", "target": "s6|https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796580427, "timestamp": "2026-12-06T13:07:07-05:00"}, {"source": "s6|https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "target": "s6|https://docs.python.org/3/library/sqlite3.html", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796580547, "timestamp": "2026-12-06T13:09:07-05:00"}, {"source": "s6|https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "target": "s6|https://pypi.org/project/aiosqlite/", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796580667, "timestamp": "2026-12-06T13:11:07-05:00"}, {"source": "s6|https://pypi.org/project/aiosqlite/", "target": "s6|https://pypi.org/project/aiosqlite/#files", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796580707, "timestamp": "2026-12-06T13:11:47-05:00"}, {"source": "s6|https://docs.python.org/3/library/sqlite3.html", "target": "s6|https://www.sqlite.org/wal.html", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796580907, "timestamp": "2026-12-06T13:15:07-05:00"}, {"source": "s6|https://pypi.org/project/aiosqlite/#files", "target": "s6|file:custom:file-03a74fb444:guid-6", "kind": "DOWNLOADED", "transition": "download", "ts": 1796580717, "timestamp": "2026-12-06T13:11:57-05:00"}, {"source": "s5|https://www.google.com/search?q=embedded+graph+database+for+agents", "target": "s5|https://neo4j.com/blog/agentic-ai/meet-relate/", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796494047, "timestamp": "2026-12-05T13:07:27-05:00"}, {"source": "s5|https://neo4j.com/blog/agentic-ai/meet-relate/", "target": "s5|https://relatedb.ai/", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796494137, "timestamp": "2026-12-05T13:08:57-05:00"}, {"source": "s5|https://relatedb.ai/", "target": "s5|https://relatedb.ai/docs/python", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796494267, "timestamp": "2026-12-05T13:11:07-05:00"}, {"source": "s5|https://relatedb.ai/docs/python", "target": "s5|https://github.com/relatedb/relate/releases", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796494417, "timestamp": "2026-12-05T13:13:37-05:00"}, {"source": "s5|https://relatedb.ai/docs/python", "target": "s5|https://relatedb.ai/docs/cypher", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796494607, "timestamp": "2026-12-05T13:16:47-05:00"}, {"source": "s5|https://github.com/relatedb/relate/releases", "target": "s5|file:custom:file-03a74fb444:guid-1", "kind": "DOWNLOADED", "transition": "download", "ts": 1796494477, "timestamp": "2026-12-05T13:14:37-05:00"}, {"source": "s4|https://www.reddit.com/r/datasets/comments/1x2y3z/air_quality_bogota/", "target": "s4|https://www.kaggle.com/datasets/openaq/bogota-air-quality", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796407652, "timestamp": "2026-12-04T13:07:32-05:00"}, {"source": "s4|https://www.kaggle.com/datasets/openaq/bogota-air-quality", "target": "s4|https://docs.openaq.org/about/about", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796408007, "timestamp": "2026-12-04T13:13:27-05:00"}, {"source": "s4|https://www.kaggle.com/datasets/openaq/bogota-air-quality", "target": "s4|file:custom:file-03a74fb444:guid-5", "kind": "DOWNLOADED", "transition": "download", "ts": 1796407727, "timestamp": "2026-12-04T13:08:47-05:00"}, {"source": "s3|https://news.ycombinator.com/", "target": "s3|https://news.ycombinator.com/item?id=431337", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796321237, "timestamp": "2026-12-03T13:07:17-05:00"}, {"source": "s3|https://news.ycombinator.com/item?id=431337", "target": "s3|https://blog.inkpath.dev/local-first-graphs", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796321297, "timestamp": "2026-12-03T13:08:17-05:00"}, {"source": "s3|https://blog.inkpath.dev/local-first-graphs", "target": "s3|https://github.com/inkpath/inkpath", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796321507, "timestamp": "2026-12-03T13:11:47-05:00"}, {"source": "s3|https://github.com/inkpath/inkpath", "target": "s3|https://github.com/inkpath/inkpath/releases/tag/v0.9.0", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796321567, "timestamp": "2026-12-03T13:12:47-05:00"}, {"source": "s3|https://blog.inkpath.dev/local-first-graphs", "target": "s3|https://neo4j.com/blog/agentic-ai/meet-relate/", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796322107, "timestamp": "2026-12-03T13:21:47-05:00"}, {"source": "s3|https://github.com/inkpath/inkpath/releases/tag/v0.9.0", "target": "s3|file:custom:file-03a74fb444:guid-4", "kind": "DOWNLOADED", "transition": "download", "ts": 1796321587, "timestamp": "2026-12-03T13:13:07-05:00"}, {"source": "s2|https://www.google.com/search?q=hnsw+index+paper", "target": "s2|https://arxiv.org/abs/2603.00123", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796234832, "timestamp": "2026-12-02T13:07:12-05:00"}, {"source": "s2|https://arxiv.org/abs/2603.00123", "target": "s2|https://arxiv.org/pdf/2603.00123", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796234887, "timestamp": "2026-12-02T13:08:07-05:00"}, {"source": "s2|https://arxiv.org/pdf/2603.00123", "target": "s2|https://news.ycombinator.com/item?id=424242", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796235207, "timestamp": "2026-12-02T13:13:27-05:00"}, {"source": "s2|https://news.ycombinator.com/item?id=424242", "target": "s2|https://github.com/example/tiny-hnsw", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1796235277, "timestamp": "2026-12-02T13:14:37-05:00"}, {"source": "s2|https://arxiv.org/pdf/2603.00123", "target": "s2|file:custom:file-03a74fb444:guid-3", "kind": "DOWNLOADED", "transition": "download", "ts": 1796234892, "timestamp": "2026-12-02T13:08:12-05:00"}, {"source": "s1|https://mail.example.com/inbox", "target": "s1|https://billing.acme.io/login?next=invoices", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1795975627, "timestamp": "2026-11-29T13:07:07-05:00"}, {"source": "s1|https://billing.acme.io/login?next=invoices", "target": "s1|https://billing.acme.io/invoices", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1795975677, "timestamp": "2026-11-29T13:07:57-05:00"}, {"source": "s1|https://billing.acme.io/invoices", "target": "s1|https://billing.acme.io/invoices/8841", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1795975702, "timestamp": "2026-11-29T13:08:22-05:00"}, {"source": "s1|https://billing.acme.io/invoices/8841", "target": "s1|file:custom:file-03a74fb444:guid-2", "kind": "DOWNLOADED", "transition": "download", "ts": 1795975717, "timestamp": "2026-11-29T13:08:37-05:00"}, {"source": "s0|https://relatedb.ai/", "target": "s0|https://relatedb.ai/docs/python", "kind": "NAVIGATED_TO", "transition": "link", "ts": 1793297237, "timestamp": "2026-10-29T13:07:17-05:00"}]}</script>
+<script>
+(() => {
+  const data = JSON.parse(document.getElementById("graph-data").textContent);
+  const root = document.documentElement;
+  const svg = document.getElementById("svg");
+  const viewport = document.getElementById("viewport");
+  const edgesLayer = document.getElementById("edges");
+  const nodesLayer = document.getElementById("nodes");
+  const storyListEl = document.getElementById("story-list");
+  const storyCountEl = document.getElementById("story-count");
+  const inspectorEl = document.getElementById("inspector");
+  const hotNodesEl = document.getElementById("hot-nodes");
+  const domainsEl = document.getElementById("domains");
+  const sourcesChipsEl = document.getElementById("story-sources-chips");
+  const pillTitleEl = document.getElementById("pill-title");
+  const pillSubEl = document.getElementById("pill-sub");
+  const searchInput = document.getElementById("search");
+  const sortSelect = document.getElementById("sort-select");
+  const openStoryBtn = document.getElementById("btn-open-story");
+  const zoomPctEl = document.getElementById("zoom-pct");
+  const themeBtn = document.getElementById("toggle-theme");
+  const drawerLeft = document.getElementById("drawer-left");
+  const drawerRight = document.getElementById("drawer-right");
+  const toggleLeftBtn = document.getElementById("toggle-left");
+  const toggleRightBtn = document.getElementById("toggle-right");
+  const lightbox = document.getElementById("lightbox");
+  const lbImg = document.getElementById("lb-img");
+  const lbTitle = document.getElementById("lb-title");
+  const lbPath = document.getElementById("lb-path");
+  const lbTime = document.getElementById("lb-time");
+  const lbOpen = document.getElementById("lb-open");
+
+  const NS = "http://www.w3.org/2000/svg";
+  const CARD_W = 230;
+  const CARD_H = 62;
+  const MAX_LAYERS = 60;      // longest chain laid out left-to-right
+  const COLS_PER_ROW = 6;     // then it wraps to a new band below
+
+  const FILE_STYLES = {
+    pdf:     { label: "PDF", color: "#dc2626" },
+    image:   { label: "IMG", color: "#0891b2" },
+    archive: { label: "ZIP", color: "#d97706" },
+    doc:     { label: "DOC", color: "#2563eb" },
+    other:   { label: "FILE", color: "#475569" },
+  };
+  const DOMAIN_COLORS = ["#4262ff", "#0ea5e9", "#8b5cf6", "#ec4899", "#10b981", "#f59e0b", "#ef4444", "#14b8a6"];
+
+  const svgEl = (tag, attrs = {}) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+  const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const clip = (s, n) => {
+    s = String(s || "").trim();
+    return s.length <= n ? s : s.slice(0, n - 1) + "…";
+  };
+  const openUrl = url => {
+    if (url && /^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+  };
+  const domainColor = dom => {
+    let h = 0;
+    for (const ch of String(dom || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return DOMAIN_COLORS[h % DOMAIN_COLORS.length];
+  };
+
+  // Theme switcher (Light / Dark)
+  function setTheme(theme) {
+    root.setAttribute("data-theme", theme);
+    themeBtn.textContent = theme === "dark" ? "☀️" : "🌙";
+    themeBtn.title = theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
+    try { localStorage.setItem("browsergraph_theme", theme); } catch {}
+  }
+  let savedTheme = "light";
+  try { savedTheme = localStorage.getItem("browsergraph_theme") || "light"; } catch {}
+  setTheme(savedTheme);
+  themeBtn.addEventListener("click", () => {
+    setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  // Drawers toggle
+  toggleLeftBtn.addEventListener("click", () => {
+    const collapsed = drawerLeft.classList.toggle("collapsed");
+    toggleLeftBtn.classList.toggle("on", !collapsed);
+  });
+  toggleRightBtn.addEventListener("click", () => {
+    const collapsed = drawerRight.classList.toggle("collapsed");
+    toggleRightBtn.classList.toggle("on", !collapsed);
+  });
+
+  // Right drawer tabs
+  function switchTab(name) {
+    document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("active", p.id === `tab-${name}`));
+  }
+  document.querySelectorAll(".tabs button").forEach(b => {
+    b.addEventListener("click", () => switchTab(b.dataset.tab));
+  });
+
+  // Lightbox
+  function openLightbox(n) {
+    if (!n || !n.file_uri) return;
+    lbTitle.textContent = n.title || "";
+    lbImg.src = n.file_uri;
+    lbImg.alt = n.title || "";
+    lbPath.textContent = n.path || "";
+    lbTime.textContent = n.timestamp || "";
+    lbOpen.href = n.file_uri;
+    if (typeof lightbox.showModal === "function") lightbox.showModal();
+  }
+  document.getElementById("lb-close").addEventListener("click", () => lightbox.close());
+  lightbox.addEventListener("click", ev => { if (ev.target === lightbox) lightbox.close(); });
+
+  // Index nodes & adjacency
+  const nodeById = new Map();
+  const incoming = new Map();
+  const outgoing = new Map();
+  const undirected = new Map();
+
+  for (const n of data.nodes) {
+    nodeById.set(n.id, n);
+    incoming.set(n.id, []);
+    outgoing.set(n.id, []);
+    undirected.set(n.id, new Set());
+  }
+  const allEdges = data.edges.filter(e => nodeById.has(e.source) && nodeById.has(e.target));
+  for (const e of allEdges) {
+    outgoing.get(e.source).push(e);
+    incoming.get(e.target).push(e);
+    undirected.get(e.source).add(e.target);
+    undirected.get(e.target).add(e.source);
+  }
+
+  const isHot = n => n.kind === "page" && ((n.heat || 0) >= 4 || (n.degree || 0) >= 3);
+
+  // Build Stories from connected components
+  const visited = new Set();
+  const stories = [];
+  let storySeq = 1;
+
+  for (const n of data.nodes) {
+    if (visited.has(n.id)) continue;
+    const compIds = [];
+    const queue = [n.id];
+    visited.add(n.id);
+    while (queue.length) {
+      const cur = queue.shift();
+      compIds.push(cur);
+      for (const nb of undirected.get(cur) || []) {
+        if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
+      }
+    }
+    const compSet = new Set(compIds);
+    const compNodes = compIds.map(id => nodeById.get(id));
+    const compEdges = allEdges.filter(e => compSet.has(e.source) && compSet.has(e.target));
+    if (!compEdges.length) continue;
+
+    const files = compNodes.filter(x => x.kind === "file");
+    const pages = compNodes.filter(x => x.kind === "page");
+    const sources = [...new Set(pages.map(p => p.domain).filter(Boolean))];
+    const maxTs = Math.max(...compNodes.map(x => x.ts || 0), ...compEdges.map(e => e.ts || 0));
+    const maxHeat = Math.max(...compNodes.map(x => x.heat || 0));
+    const hotNode = [...pages].sort((a, b) => (b.heat || 0) - (a.heat || 0) || (b.ts || 0) - (a.ts || 0))[0] || compNodes[0];
+
+    let title = hotNode ? hotNode.title : `Historia #${storySeq}`;
+    if (files.length === 1) title = `${files[0].title} ← ${clip(hotNode.title, 40)}`;
+    else if (files.length > 1) title = `${clip(hotNode.title, 42)} (+${files.length} archivos)`;
+
+    stories.push({
+      id: `story-${storySeq++}`,
+      title,
+      nodes: compNodes,
+      nodeSet: compSet,
+      edges: compEdges,
+      pages,
+      files,
+      sources,
+      hotNode,
+      maxTs,
+      maxHeat,
+      searchBlob: compNodes.map(x => `${x.title} ${x.url || ""} ${x.path || ""} ${x.domain || ""}`).join(" ").toLowerCase(),
+      hidden: Math.max(0, ...compNodes.map(x => x.story_hidden_pages || 0)),
+    });
+  }
+
+  let viewMode = "story";
+  let activeStoryId = null;
+  let selectedNodeId = null;
+  let activeDomainFilter = "";
+  let agentKeep = null;   // Set of node ids lit up by the agent replay
+
+  function getFilteredStories() {
+    const q = searchInput.value.trim().toLowerCase();
+    const dom = activeDomainFilter.toLowerCase();
+    const list = stories.filter(s => {
+      if (dom && !s.sources.some(d => d.toLowerCase() === dom)) return false;
+      if (q && !s.searchBlob.includes(q)) return false;
+      return true;
+    });
+    const sortBy = sortSelect.value;
+    list.sort((a, b) => {
+      if (sortBy === "hot") return (b.maxHeat - a.maxHeat) || (b.nodes.length - a.nodes.length);
+      if (sortBy === "downloads") return (b.files.length - a.files.length) || (b.maxTs - a.maxTs);
+      if (sortBy === "size") return (b.nodes.length - a.nodes.length) || (b.maxTs - a.maxTs);
+      return (b.maxTs - a.maxTs) || (b.maxHeat - a.maxHeat);
+    });
+    return list;
+  }
+
+  function layoutStory(story, offsetY = 0) {
+    const nodes = story.nodes;
+    const edges = story.edges;
+    const inDeg = new Map(nodes.map(n => [n.id, 0]));
+    const outAdj = new Map(nodes.map(n => [n.id, []]));
+    for (const e of edges) {
+      inDeg.set(e.target, (inDeg.get(e.target) || 0) + 1);
+      outAdj.get(e.source).push(e.target);
+    }
+
+    const layer = new Map();
+    const roots = nodes.filter(n => (inDeg.get(n.id) || 0) === 0);
+    const startNodes = roots.length ? roots : [story.hotNode || nodes[0]];
+    const q = [];
+    for (const r of startNodes) { layer.set(r.id, 0); q.push(r.id); }
+    let guard = 0;
+    while (q.length && guard++ < nodes.length * 8) {
+      const u = q.shift();
+      const du = layer.get(u) || 0;
+      for (const v of outAdj.get(u) || []) {
+        const nextD = Math.min(du + 1, MAX_LAYERS);
+        if (!layer.has(v) || (layer.get(v) < nextD && nextD <= MAX_LAYERS)) {
+          layer.set(v, nextD);
+          q.push(v);
+        }
+      }
+    }
+    for (const n of nodes) { if (!layer.has(n.id)) layer.set(n.id, 0); }
+    const maxPageLayer = Math.max(0, ...nodes.filter(n => n.kind === "page").map(n => layer.get(n.id) || 0));
+    for (const f of story.files) {
+      layer.set(f.id, Math.max(layer.get(f.id) || 1, Math.min(maxPageLayer + 1, MAX_LAYERS + 1)));
+    }
+
+    const cols = new Map();
+    for (const n of nodes) {
+      const c = layer.get(n.id) || 0;
+      if (!cols.has(c)) cols.set(c, []);
+      cols.get(c).push(n);
+    }
+
+    const colKeys = [...cols.keys()].sort((a, b) => a - b);
+    const colGap = CARD_W + 84;
+    const rowGap = CARD_H + 28;
+
+    // Long sessions wrap like text: after COLS_PER_ROW columns the chain continues in a new
+    // band below, instead of piling every remaining card into one tall column.
+    const bandRows = [];
+    colKeys.forEach((ck, ci) => {
+      const b = Math.floor(ci / COLS_PER_ROW);
+      bandRows[b] = Math.max(bandRows[b] || 0, cols.get(ck).length);
+    });
+    const bandTop = [];
+    let acc = 0;
+    for (let b = 0; b < bandRows.length; b++) { bandTop[b] = acc; acc += bandRows[b] * rowGap + 72; }
+    colKeys.forEach((ck, ci) => {
+      const list = cols.get(ck);
+      list.sort((a, b) => (b.heat || 0) - (a.heat || 0) || (a.ts || 0) - (b.ts || 0));
+      const band = Math.floor(ci / COLS_PER_ROW);
+      const offset = (bandRows[band] - list.length) * rowGap / 2;
+      list.forEach((n, ri) => {
+        n.x = 40 + (ci % COLS_PER_ROW) * colGap;
+        n.y = offsetY + bandTop[band] + offset + ri * rowGap;
+      });
+    });
+
+    const minY = Math.min(...nodes.map(n => n.y));
+    const maxY = Math.max(...nodes.map(n => n.y + CARD_H));
+    for (const n of nodes) n.y = n.y - minY + offsetY;
+    return (maxY - minY) + 84;
+  }
+
+  // Pan & Zoom
+  let panX = 0, panY = 0, scale = 1;
+  let panning = false, panStart = { x: 0, y: 0 };
+  let currentNodes = [];
+  let currentEdges = [];
+  let currentActiveStory = null;
+  let nodeEls = new Map();
+  let edgeEls = [];
+
+  function applyTransform() {
+    viewport.setAttribute("transform", `translate(${panX},${panY}) scale(${scale})`);
+    zoomPctEl.textContent = `${Math.round(scale * 100)}%`;
+  }
+  function fitView() {
+    if (!currentNodes.length) return;
+    const leftPad = drawerLeft.classList.contains("collapsed") ? 40 : 320;
+    const rightPad = drawerRight.classList.contains("collapsed") ? 40 : 340;
+    const topPad = 90;
+    const botPad = 76;
+    const availW = Math.max(window.innerWidth - leftPad - rightPad, 280);
+    const availH = Math.max(window.innerHeight - topPad - botPad, 220);
+
+    const minX = Math.min(...currentNodes.map(n => n.x)) - 20;
+    const maxX = Math.max(...currentNodes.map(n => n.x + CARD_W)) + 20;
+    const minY = Math.min(...currentNodes.map(n => n.y)) - 20;
+    const maxY = Math.max(...currentNodes.map(n => n.y + CARD_H)) + 20;
+
+    const s = Math.min(availW / Math.max(maxX - minX, 1), availH / Math.max(maxY - minY, 1), 1.1);
+    scale = Math.max(0.1, s * 0.92);
+    panX = leftPad + (availW - (maxX - minX) * scale) / 2 - minX * scale;
+    panY = topPad + (availH - (maxY - minY) * scale) / 2 - minY * scale;
+    applyTransform();
+  }
+  function zoomBy(factor) {
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const next = Math.max(0.06, Math.min(3.0, scale * factor));
+    const ratio = next / scale;
+    panX = cx - (cx - panX) * ratio;
+    panY = cy - (cy - panY) * ratio;
+    scale = next;
+    applyTransform();
+  }
+
+  // Center one card without losing the current zoom (never below a readable 85%).
+  function focusNode(id) {
+    const n = nodeById.get(id);
+    if (!n || n.x === undefined || !nodeEls.has(id)) return;
+    const leftPad = drawerLeft.classList.contains("collapsed") ? 40 : 320;
+    const rightPad = drawerRight.classList.contains("collapsed") ? 40 : 340;
+    scale = Math.max(scale, 0.85);
+    const cx = leftPad + (window.innerWidth - leftPad - rightPad) / 2;
+    const cy = 90 + (window.innerHeight - 90 - 76) / 2;
+    panX = cx - (n.x + CARD_W / 2) * scale;
+    panY = cy - (n.y + CARD_H / 2) * scale;
+    applyTransform();
+  }
+
+  // Fit the view to a subset of cards (used by the agent replay).
+  function fitNodes(ids) {
+    const saved = currentNodes;
+    const subset = currentNodes.filter(n => ids.has(n.id));
+    if (!subset.length) return;
+    currentNodes = subset;
+    fitView();
+    scale = Math.min(scale, 1.05);
+    currentNodes = saved;
+    applyTransform();
+  }
+
+  function renderCanvas() {
+    edgesLayer.innerHTML = "";
+    nodesLayer.innerHTML = "";
+    nodeEls = new Map();
+    edgeEls = [];
+
+    const filtered = getFilteredStories();
+    if (!filtered.length) {
+      currentNodes = [];
+      currentEdges = [];
+      currentActiveStory = null;
+      pillTitleEl.textContent = "Sin coincidencias";
+      pillSubEl.textContent = "Prueba con otra búsqueda";
+      sourcesChipsEl.innerHTML = `<span class="meta">Sin fuentes</span>`;
+      return;
+    }
+
+    let shownStories = [];
+    if (viewMode === "story") {
+      const active = filtered.find(s => s.id === activeStoryId) || filtered[0];
+      activeStoryId = active.id;
+      currentActiveStory = active;
+      shownStories = [active];
+      layoutStory(active, 30);
+
+      pillTitleEl.textContent = clip(active.title, 44);
+      pillSubEl.textContent = `${active.pages.length} págs · ${active.files.length} archivos`;
+      const nOpen = Math.min(active.pages.length, 6);
+      openStoryBtn.style.display = "";
+      openStoryBtn.textContent = `Abrir ${nOpen} sitio${nOpen === 1 ? "" : "s"} ↗`;
+    } else {
+      currentActiveStory = null;
+      shownStories = filtered.slice(0, 8);
+      let y = 30;
+      for (const s of shownStories) y += layoutStory(s, y);
+      pillTitleEl.textContent = `Mapa general (${shownStories.length} historias)`;
+      pillSubEl.textContent = "Haz clic en una historia para aislarla";
+      openStoryBtn.style.display = "none";
+    }
+
+    currentNodes = shownStories.flatMap(s => s.nodes);
+    currentEdges = shownStories.flatMap(s => s.edges);
+
+    const viewSources = [...new Set(shownStories.flatMap(s => s.sources))];
+    sourcesChipsEl.innerHTML = viewSources.length
+      ? viewSources.slice(0, 16).map(d =>
+          `<span class="chip${activeDomainFilter === d ? " active" : ""}" data-domain="${esc(d)}">${esc(d)}</span>`
+        ).join("")
+      : `<span class="meta">Sin fuentes</span>`;
+    sourcesChipsEl.querySelectorAll(".chip").forEach(ch => {
+      ch.addEventListener("click", () => {
+        const d = ch.getAttribute("data-domain");
+        activeDomainFilter = activeDomainFilter === d ? "" : d;
+        refreshAll();
+      });
+    });
+
+    // Draw smooth curved edges
+    for (const e of currentEdges) {
+      const a = nodeById.get(e.source);
+      const b = nodeById.get(e.target);
+      const isDl = e.kind === "DOWNLOADED";
+      const x1 = a.x + CARD_W;
+      const y1 = a.y + CARD_H / 2;
+      const x2 = b.x;
+      const y2 = b.y + CARD_H / 2;
+      const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
+      const wrapsDown = x2 < x1 && b.y > a.y + CARD_H;
+      const d = x2 >= x1
+        ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+        : wrapsDown
+          ? `M ${a.x + CARD_W / 2} ${a.y + CARD_H} C ${a.x + CARD_W / 2} ${a.y + CARD_H + 70}, ${b.x + CARD_W / 2} ${b.y - 70}, ${b.x + CARD_W / 2} ${b.y}`
+          : `M ${a.x + CARD_W / 2} ${a.y} C ${a.x + CARD_W / 2} ${a.y - 58}, ${b.x + CARD_W / 2} ${b.y - 58}, ${b.x + CARD_W / 2} ${b.y}`;
+      const path = svgEl("path", {
+        d,
+        class: `edge ${isDl ? "dl" : "nav"}`,
+        "marker-end": isDl ? "url(#arrow-dl)" : "url(#arrow-nav)",
+      });
+      edgesLayer.appendChild(path);
+      edgeEls.push({ e, path });
+    }
+
+    // Draw Miro-style cards
+    for (const n of currentNodes) {
+      const hot = isHot(n);
+      const cls = `node ${n.kind}${hot ? " hot" : ""}`;
+      const g = svgEl("g", { class: cls, transform: `translate(${n.x},${n.y})`, tabindex: "0" });
+
+      g.appendChild(svgEl("rect", { class: "node-box", width: CARD_W, height: CARD_H }));
+      g.appendChild(svgEl("rect", { class: "node-accent", x: 5, y: 12, width: 4, height: CARD_H - 24 }));
+
+      let textX = 56;
+      let maxChars = 19;
+
+      if (n.kind === "file") {
+        const fk = n.file_kind || "other";
+        const fs = FILE_STYLES[fk] || FILE_STYLES.other;
+        if (fk === "image" && n.exists && n.file_uri) {
+          g.appendChild(svgEl("rect", { class: "file-icon-box", x: 14, y: 11, width: 40, height: 40, fill: fs.color }));
+          const imgEl = svgEl("image", {
+            x: 14, y: 11, width: 40, height: 40,
+            href: n.file_uri,
+            preserveAspectRatio: "xMidYMid slice",
+            "clip-path": "url(#thumb-clip)",
+          });
+          imgEl.addEventListener("click", ev => {
+            ev.stopPropagation();
+            selectNode(n.id);
+            openLightbox(n);
+          });
+          g.appendChild(imgEl);
+        } else {
+          g.appendChild(svgEl("rect", { class: "file-icon-box", x: 14, y: 13, width: 36, height: 36, fill: fs.color }));
+          const badge = svgEl("text", { class: "file-icon-text", x: 32, y: 34 });
+          badge.textContent = fs.label;
+          g.appendChild(badge);
+        }
+        textX = 62;
+        maxChars = 18;
+      } else {
+        // Friendly colored source initial badge (like a crisp favicon dot)
+        const initial = (n.domain || "?")[0].toUpperCase();
+        const col = hot ? "#f97316" : domainColor(n.domain);
+        g.appendChild(svgEl("circle", { cx: 31, cy: 31, r: 15, fill: col, "fill-opacity": "0.14" }));
+        const letter = svgEl("text", {
+          x: 31, y: 35, "text-anchor": "middle", fill: col,
+          "font-size": "13px", "font-weight": "700", "pointer-events": "none",
+        });
+        letter.textContent = hot ? "🔥" : initial;
+        g.appendChild(letter);
+        textX = 54;
+        maxChars = 19;
+      }
+
+      const titleText = svgEl("text", { class: "node-title", x: textX, y: 27 });
+      titleText.textContent = clip(n.title, maxChars);
+      g.appendChild(titleText);
+
+      const subText = svgEl("text", { class: "node-sub", x: textX, y: 45 });
+      subText.textContent = clip(n.kind === "file" ? (n.mime_type || n.file_kind || "archivo") : (n.domain || ""), maxChars + 2);
+      g.appendChild(subText);
+
+      if (n.kind === "page" && n.url) {
+        const openBtn = svgEl("g", { class: "open-hit" });
+        openBtn.appendChild(svgEl("rect", { class: "node-open-btn", x: CARD_W - 32, y: 18, width: 23, height: 25 }));
+        const arrow = svgEl("text", { x: CARD_W - 25, y: 35, fill: "var(--accent)", "font-size": "13px", "font-weight": "700", "pointer-events": "none" });
+        arrow.textContent = "↗";
+        openBtn.appendChild(arrow);
+        openBtn.addEventListener("click", ev => { ev.stopPropagation(); openUrl(n.url); });
+        g.appendChild(openBtn);
+      }
+
+      const tip = svgEl("title");
+      tip.textContent = `${n.title}\n${n.url || n.path || ""}`;
+      g.appendChild(tip);
+
+      g.addEventListener("click", ev => { ev.stopPropagation(); selectNode(n.id); });
+      g.addEventListener("dblclick", ev => {
+        ev.stopPropagation();
+        if (n.kind === "page") openUrl(n.url);
+        else if (n.kind === "file" && n.file_kind === "image" && n.exists && n.file_uri) openLightbox(n);
+      });
+
+      nodesLayer.appendChild(g);
+      nodeEls.set(n.id, g);
+    }
+
+    applyHighlight();
+    fitView();
+  }
+
+  function applyHighlight() {
+    for (const g of nodeEls.values()) g.classList.remove("agent");
+    for (const { path } of edgeEls) path.classList.remove("agent");
+    if ((!selectedNodeId || !nodeEls.has(selectedNodeId)) && agentKeep && agentKeep.size) {
+      for (const [id, g] of nodeEls.entries()) {
+        g.classList.remove("selected");
+        g.classList.toggle("agent", agentKeep.has(id));
+        g.classList.toggle("dim", !agentKeep.has(id));
+      }
+      for (const { e, path } of edgeEls) {
+        const on = agentKeep.has(e.source) && agentKeep.has(e.target);
+        path.classList.remove("hi");
+        path.classList.toggle("agent", on);
+        path.classList.toggle("dim", !on);
+      }
+      return;
+    }
+    if (!selectedNodeId || !nodeEls.has(selectedNodeId)) {
+      for (const g of nodeEls.values()) g.classList.remove("dim", "selected");
+      for (const { path } of edgeEls) path.classList.remove("dim", "hi");
+      return;
+    }
+    const keepNodes = new Set([selectedNodeId]);
+    const keepEdges = new Set();
+    const walk = (dirMap, key) => {
+      let frontier = [selectedNodeId];
+      const seen = new Set([selectedNodeId]);
+      for (let step = 0; step < 3 && frontier.length; step++) {
+        const next = [];
+        for (const id of frontier) {
+          for (const e of dirMap.get(id) || []) {
+            if (!nodeEls.has(e.source) || !nodeEls.has(e.target)) continue;
+            keepEdges.add(e);
+            const nb = e[key];
+            keepNodes.add(nb);
+            if (!seen.has(nb)) { seen.add(nb); next.push(nb); }
+          }
+        }
+        frontier = next;
+      }
+    };
+    walk(incoming, "source");
+    walk(outgoing, "target");
+
+    for (const [id, g] of nodeEls.entries()) {
+      g.classList.toggle("selected", id === selectedNodeId);
+      g.classList.toggle("dim", !keepNodes.has(id));
+    }
+    for (const { e, path } of edgeEls) {
+      const inSet = keepEdges.has(e);
+      path.classList.toggle("dim", !inSet);
+      path.classList.toggle("hi", inSet);
+    }
+  }
+
+  function selectNode(id, opts = {}) {
+    selectedNodeId = id;
+    agentKeep = null;
+    const n = nodeById.get(id);
+    if (!n) return;
+
+    if (!nodeEls.has(id)) {
+      const owner = stories.find(s => s.nodeSet.has(id));
+      if (owner) {
+        activeStoryId = owner.id;
+        viewMode = "story";
+        document.getElementById("btn-story").classList.add("active");
+        document.getElementById("btn-all").classList.remove("active");
+        renderStoryList();
+        renderCanvas();
+      }
+    }
+    applyHighlight();
+    if (opts.focus) focusNode(id);
+    switchTab("details");
+    if (drawerRight.classList.contains("collapsed")) {
+      drawerRight.classList.remove("collapsed");
+      toggleRightBtn.classList.add("on");
+    }
+
+    const prev = [...new Map((incoming.get(id) || []).map(e => [e.source, nodeById.get(e.source)])).values()];
+    const next = [...new Map((outgoing.get(id) || []).map(e => [e.target, nodeById.get(e.target)])).values()];
+
+    const kindBadge = n.kind === "file"
+      ? "Archivo descargado"
+      : (isHot(n) ? "🔥 Página destacada" : "Página web");
+
+    let html = `<div class="section-label">${kindBadge}</div>`;
+    html += `<p class="detail-title">${esc(n.title)}</p>`;
+
+    if (n.kind === "file") {
+      const fk = n.file_kind || "other";
+      if (fk === "image" && n.exists && n.file_uri) {
+        html += `
+          <div class="preview-box">
+            <img id="insp-thumb" class="preview-img" src="${esc(n.file_uri)}" alt="${esc(n.title)}">
+            <div class="preview-caption"><span>Vista previa</span><span>Clic para expandir ⤢</span></div>
+          </div>`;
+      } else if (fk === "pdf") {
+        html += `
+          <div class="pdf-card">
+            <div class="pdf-badge">PDF</div>
+            <div style="min-width:0;flex:1">
+              <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.title)}</div>
+              <div class="meta" style="margin:2px 0 0">${n.exists ? "Documento PDF local" : "Archivo de demo / no encontrado"}</div>
+            </div>
+          </div>`;
+      }
+      if (n.exists && n.file_uri) {
+        const label = fk === "pdf" ? "Abrir PDF ↗" : "Abrir archivo ↗";
+        html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.file_uri)}" target="_blank" rel="noopener noreferrer">${label}</a></div>`;
+      }
+      html += `<p class="meta"><strong>Ruta:</strong> ${esc(n.path)}</p>`;
+    } else {
+      html += `<p class="meta"><strong>Fuente:</strong> ${esc(n.domain)} · ${n.degree || 0} conexiones</p>`;
+      html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Abrir sitio ↗</a></div>`;
+      html += `<p class="meta"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.url)}</a></p>`;
+    }
+    if (n.timestamp) html += `<p class="meta"><strong>Fecha:</strong> ${esc(n.timestamp.replace("T", " ").slice(0, 16))}</p>`;
+
+    if (prev.length) {
+      html += `<div class="section-label">← Vino de (${prev.length})</div><ul class="item-list">`;
+      for (const p of prev) {
+        const link = p.kind === "page" && p.url
+          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir sitio">↗</a>` : "";
+        html += `<li class="item-row" data-id="${esc(p.id)}"><span class="item-label">${esc(p.label)}</span>${link}</li>`;
+      }
+      html += `</ul>`;
+    }
+    if (next.length) {
+      html += `<div class="section-label">→ Llevó a (${next.length})</div><ul class="item-list">`;
+      for (const p of next) {
+        const link = p.kind === "page" && p.url
+          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir sitio">↗</a>` : "";
+        html += `<li class="item-row" data-id="${esc(p.id)}"><span class="item-label">${p.kind === "file" ? "⬇ " : ""}${esc(p.label)}</span>${link}</li>`;
+      }
+      html += `</ul>`;
+    }
+
+    inspectorEl.innerHTML = html;
+    const inspThumb = inspectorEl.querySelector("#insp-thumb");
+    if (inspThumb) inspThumb.addEventListener("click", () => openLightbox(n));
+    inspectorEl.querySelectorAll(".item-row[data-id]").forEach(li => {
+      li.addEventListener("click", ev => {
+        if (ev.target.closest("a")) return;
+        selectNode(li.getAttribute("data-id"), { focus: true });
+      });
+    });
+  }
+
+  function renderStoryList() {
+    const filtered = getFilteredStories();
+    storyCountEl.textContent = activeDomainFilter ? `${filtered.length} · ${activeDomainFilter}` : `${filtered.length}`;
+    if (!filtered.length) {
+      storyListEl.innerHTML = `<p class="meta" style="padding:8px">No hay historias que coincidan.</p>`;
+      return;
+    }
+    if (!filtered.some(s => s.id === activeStoryId)) activeStoryId = filtered[0].id;
+
+    storyListEl.innerHTML = filtered.map(s => {
+      const active = viewMode === "story" && s.id === activeStoryId ? " active" : "";
+      const hotPill = s.maxHeat >= 4 ? `<span class="pill hot">🔥 ${s.maxHeat}</span>` : "";
+      const filePill = s.files.length ? `<span class="pill file">⬇ ${s.files.length}</span>` : "";
+      return `
+        <div class="story-card${active}" data-story="${esc(s.id)}">
+          <div class="story-title">${esc(s.title)}</div>
+          <div class="story-meta">
+            ${hotPill}${filePill}
+            <span class="pill">${s.pages.length} págs</span>
+            ${s.hidden ? `<span class="pill" title="Páginas de esta sesión no dibujadas para mantener la historia legible">+${s.hidden} ocultas</span>` : ""}
+          </div>
+          <div class="story-sources">${esc(s.sources.slice(0, 3).join(" · ") || "local")}</div>
+        </div>`;
+    }).join("");
+
+    storyListEl.querySelectorAll(".story-card").forEach(card => {
+      card.addEventListener("click", () => {
+        activeStoryId = card.getAttribute("data-story");
+        viewMode = "story";
+        selectedNodeId = null;
+        agentKeep = null;
+        stopAgentPlay();
+        document.getElementById("btn-story").classList.add("active");
+        document.getElementById("btn-all").classList.remove("active");
+        renderStoryList();
+        renderCanvas();
+      });
+    });
+  }
+
+  // Hot nodes & top domains
+  const topHot = data.nodes
+    .filter(n => n.kind === "page")
+    .slice()
+    .sort((a, b) => (b.heat || 0) - (a.heat || 0) || (b.degree || 0) - (a.degree || 0))
+    .slice(0, 8);
+  hotNodesEl.innerHTML = topHot.length
+    ? topHot.map(n => `
+        <li class="item-row" data-id="${esc(n.id)}">
+          <span class="item-label" title="${esc(n.title)}">${esc(n.label)}</span>
+          <span class="score hot">🔥${n.heat || 0}</span>
+          <a class="item-open" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer" title="Abrir">↗</a>
+        </li>`).join("")
+    : `<li class="meta">Sin páginas clave aún.</li>`;
+  hotNodesEl.querySelectorAll(".item-row[data-id]").forEach(li => {
+    li.addEventListener("click", ev => {
+      if (ev.target.closest("a")) return;
+      selectNode(li.getAttribute("data-id"), { focus: true });
+    });
+  });
+
+  domainsEl.innerHTML = (data.top_domains || []).length
+    ? data.top_domains.slice(0, 10).map(d => `
+        <li class="item-row" data-domain="${esc(d.domain)}">
+          <span class="item-label">${esc(d.domain)}</span>
+          <span class="score">${d.bridge_score}</span>
+        </li>`).join("")
+    : `<li class="meta">Sin datos aún.</li>`;
+  domainsEl.querySelectorAll(".item-row[data-domain]").forEach(li => {
+    li.addEventListener("click", () => {
+      const dom = li.getAttribute("data-domain");
+      activeDomainFilter = activeDomainFilter === dom ? "" : dom;
+      selectedNodeId = null;
+      refreshAll();
+    });
+  });
+
+  // Pan & Zoom events
+  svg.addEventListener("pointerdown", ev => {
+    if (ev.target.closest(".node")) return;
+    panning = true;
+    svg.classList.add("dragging");
+    panStart = { x: ev.clientX - panX, y: ev.clientY - panY };
+  });
+  window.addEventListener("pointermove", ev => {
+    if (!panning) return;
+    panX = ev.clientX - panStart.x;
+    panY = ev.clientY - panStart.y;
+    applyTransform();
+  });
+  window.addEventListener("pointerup", () => { panning = false; svg.classList.remove("dragging"); });
+  svg.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.1 : 0.91;
+    const next = Math.max(0.06, Math.min(3.0, scale * factor));
+    const ratio = next / scale;
+    panX = ev.clientX - (ev.clientX - panX) * ratio;
+    panY = ev.clientY - (ev.clientY - panY) * ratio;
+    scale = next;
+    applyTransform();
+  }, { passive: false });
+  svg.addEventListener("click", () => { selectedNodeId = null; agentKeep = null; applyHighlight(); });
+
+  document.getElementById("zoom-in").addEventListener("click", () => zoomBy(1.2));
+  document.getElementById("zoom-out").addEventListener("click", () => zoomBy(0.84));
+  // ⊡ only re-centres the current view; filters and selection stay (Esc clears them).
+  document.getElementById("zoom-fit").addEventListener("click", () => {
+    if (selectedNodeId) focusNode(selectedNodeId);
+    else if (agentKeep && agentKeep.size) fitNodes(agentKeep);
+    else fitView();
+  });
+  document.getElementById("zoom-fit").title = "Centrar (F) · si hay una tarjeta seleccionada, la centra";
+
+  // Keyboard: F fit · J/K or ↓/↑ next/previous story · / search · Esc clear
+  function stepStory(delta) {
+    const list = getFilteredStories();
+    if (!list.length) return;
+    const i = Math.max(0, list.findIndex(s => s.id === activeStoryId));
+    const next = list[(i + delta + list.length) % list.length];
+    activeStoryId = next.id;
+    viewMode = "story";
+    selectedNodeId = null;
+    agentKeep = null;
+    document.getElementById("btn-story").classList.add("active");
+    document.getElementById("btn-all").classList.remove("active");
+    refreshAll();
+    const card = storyListEl.querySelector(`[data-story="${next.id}"]`);
+    if (card) card.scrollIntoView({ block: "nearest" });
+  }
+  window.addEventListener("keydown", ev => {
+    const typing = ev.target === searchInput || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName);
+    if (ev.key === "Escape") {
+      if (lightbox.open) return;
+      const hadFilter = searchInput.value || activeDomainFilter;
+      selectedNodeId = null;
+      agentKeep = null;
+      stopAgentPlay();
+      if (hadFilter) { searchInput.value = ""; activeDomainFilter = ""; refreshAll(); }
+      else applyHighlight();
+      searchInput.blur();
+      return;
+    }
+    if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.key === "f" || ev.key === "F") { document.getElementById("zoom-fit").click(); ev.preventDefault(); }
+    else if (ev.key === "/") { searchInput.focus(); ev.preventDefault(); }
+    else if (ev.key === "j" || ev.key === "ArrowDown") { stepStory(1); ev.preventDefault(); }
+    else if (ev.key === "k" || ev.key === "ArrowUp") { stepStory(-1); ev.preventDefault(); }
+    else if (ev.key === "+" || ev.key === "=") zoomBy(1.2);
+    else if (ev.key === "-") zoomBy(0.84);
+  });
+
+  openStoryBtn.addEventListener("click", () => {
+    if (!currentActiveStory) return;
+    currentActiveStory.pages
+      .slice()
+      .sort((a, b) => (b.heat || 0) - (a.heat || 0) || (b.ts || 0) - (a.ts || 0))
+      .slice(0, 6)
+      .forEach(p => openUrl(p.url));
+  });
+
+  function refreshAll() {
+    renderStoryList();
+    renderCanvas();
+  }
+
+  searchInput.addEventListener("input", () => { selectedNodeId = null; refreshAll(); });
+  sortSelect.addEventListener("change", () => { selectedNodeId = null; refreshAll(); });
+  document.getElementById("btn-story").addEventListener("click", () => {
+    viewMode = "story";
+    document.getElementById("btn-story").classList.add("active");
+    document.getElementById("btn-all").classList.remove("active");
+    refreshAll();
+  });
+  document.getElementById("btn-all").addEventListener("click", () => {
+    viewMode = "all";
+    document.getElementById("btn-all").classList.add("active");
+    document.getElementById("btn-story").classList.remove("active");
+    refreshAll();
+  });
+  window.addEventListener("resize", fitView);
+
+  // ---------------------------------------------------------------- Agent replay
+  const trace = data.agent_trace;
+  const agentPanel = document.getElementById("agent-panel");
+  let agentStep = -1;
+  let agentTimer = null;
+
+  function stopAgentPlay() {
+    if (agentTimer) { clearInterval(agentTimer); agentTimer = null; }
+    const b = document.getElementById("agent-play");
+    if (b) b.textContent = "▶ Reproducir";
+  }
+
+  function nodesForKeys(keys) {
+    const set = new Set(keys || []);
+    return data.nodes.filter(n => {
+      const local = String(n.id).split("|").slice(1).join("|");
+      return set.has(n.url) || set.has(n.path) || set.has(local);
+    });
+  }
+
+  function showAgentStep(i, { scroll = true } = {}) {
+    if (!trace || !trace.steps[i]) return;
+    agentStep = i;
+    agentPanel.querySelectorAll(".agent-step").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === i));
+    const el = agentPanel.querySelector(`.agent-step[data-i="${i}"]`);
+    if (el && scroll) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const hits = nodesForKeys(trace.steps[i].highlight);
+    if (!hits.length) { agentKeep = null; selectedNodeId = null; applyHighlight(); return; }
+    // The story (session) that contains most of what the tool returned.
+    let best = null, bestCount = 0;
+    for (const s of stories) {
+      const c = hits.filter(h => s.nodeSet.has(h.id)).length;
+      if (c > bestCount || (c === bestCount && c > 0 && s.maxTs > best.maxTs)) { best = s; bestCount = c; }
+    }
+    if (!best) return;
+    searchInput.value = "";
+    activeDomainFilter = "";
+    activeStoryId = best.id;
+    viewMode = "story";
+    selectedNodeId = null;
+    document.getElementById("btn-story").classList.add("active");
+    document.getElementById("btn-all").classList.remove("active");
+    renderStoryList();
+    renderCanvas();
+    agentKeep = new Set(hits.filter(h => best.nodeSet.has(h.id)).map(h => h.id));
+    applyHighlight();
+    fitNodes(agentKeep);
+    pillTitleEl.textContent = `🤖 Paso ${i + 1}: ${trace.steps[i].tool}`;
+    pillSubEl.textContent = `${agentKeep.size} tarjetas resaltadas`;
+  }
+
+  if (trace && trace.steps && trace.steps.length) {
+    document.getElementById("tab-btn-agent").hidden = false;
+    agentPanel.innerHTML = `
+      <div class="agent-head">
+        <h3>${esc(trace.title || "Agente")}</h3>
+        <p class="meta" style="margin:0">${esc(trace.note || "")}</p>
+      </div>
+      <div class="agent-controls">
+        <button id="agent-prev" type="button">◀</button>
+        <button id="agent-play" type="button" class="primary">▶ Reproducir</button>
+        <button id="agent-next" type="button">▶|</button>
+      </div>
+      ${trace.steps.map((st, i) => `
+        <div class="agent-step" data-i="${i}">
+          <span class="agent-num">${i + 1}/${trace.steps.length}</span>
+          ${st.question ? `<div class="agent-q">🧑 ${esc(st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
+          <div class="agent-call">${esc(st.call)}</div>
+          <ul class="agent-lines">${st.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+        </div>`).join("")}`;
+    agentPanel.querySelectorAll(".agent-step").forEach(el =>
+      el.addEventListener("click", () => { stopAgentPlay(); showAgentStep(Number(el.dataset.i), { scroll: false }); }));
+    document.getElementById("agent-prev").addEventListener("click", () => {
+      stopAgentPlay(); showAgentStep(Math.max(0, agentStep - 1));
+    });
+    document.getElementById("agent-next").addEventListener("click", () => {
+      stopAgentPlay(); showAgentStep(Math.min(trace.steps.length - 1, agentStep + 1));
+    });
+    document.getElementById("agent-play").addEventListener("click", ev => {
+      if (agentTimer) { stopAgentPlay(); return; }
+      ev.currentTarget.textContent = "⏸ Pausa";
+      if (agentStep >= trace.steps.length - 1) agentStep = -1;
+      showAgentStep(agentStep + 1);
+      agentTimer = setInterval(() => {
+        if (agentStep >= trace.steps.length - 1) { stopAgentPlay(); return; }
+        showAgentStep(agentStep + 1);
+      }, 4500);
+    });
+  }
+
+  // Initial render
+  refreshAll();
+  if (stories.length && stories[0].hotNode) selectNode(stories[0].hotNode.id);
+  if (trace && trace.steps && trace.steps.length) {
+    switchTab("agent");
+    if (drawerRight.classList.contains("collapsed")) {
+      drawerRight.classList.remove("collapsed");
+      toggleRightBtn.classList.add("on");
+    }
+  }
+})();
+</script>
+</body>
+</html>

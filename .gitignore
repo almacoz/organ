@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.rl
+*.rl-*
+!demo/demo.rl
+.browsergraph/
+demo/demo_History
+# Exports of your REAL history - never commit these
+browsergraph.html
+*.zip
+.DS_Store
