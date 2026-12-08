@@ -26,6 +26,7 @@ from mcp.types import ToolAnnotations
 
 from agent_trace import append_call
 from db import GraphLockedError, GraphNotFoundError, open_graph
+from privacy import sanitize_for_agent
 
 READ_ONLY_SERVER = os.environ.get("BROWSERGRAPH_READ_ONLY", "").lower() in ("1", "true", "yes")
 #: Optional local JSONL log of every tool call, replayable in the viewer (`view --agent-trace`).
@@ -77,6 +78,7 @@ def _graph_tool(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, An
             result = fn(*args, **kwargs)
         except (GraphNotFoundError, GraphLockedError, ValueError) as exc:
             result = {"error": str(exc)}
+        result = sanitize_for_agent(result)
         if TRACE_PATH:
             try:
                 bound = sig.bind_partial(*args, **kwargs)

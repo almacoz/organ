@@ -449,3 +449,45 @@ def test_install_mcp_config(tmp_path):
     assert rem["removed"] is True
     after = json.loads(cfg.read_text(encoding="utf-8"))
     assert "organ" not in after["mcpServers"] and "other" in after["mcpServers"]
+
+
+def test_privacy_firewall_blocks_and_sanitizes(tmp_path):
+    from pathlib import Path
+    import privacy
+
+    pol_file = tmp_path / "privacy.json"
+    privacy.save_policy({"blocked_domains": ["mail.google.com", "web.whatsapp.com"]}, pol_file)
+    pol = privacy.load_policy(pol_file)
+
+    assert privacy.is_blocked_url("https://vault.bitwarden.com/#/vault", pol)
+    assert privacy.is_blocked_url("https://www.bancolombia.com/personas", pol)
+    assert privacy.is_blocked_url("http://192.168.1.10:8080/admin", pol)
+    assert privacy.is_blocked_url("https://mail.google.com/mail/u/0/", pol)
+    assert not privacy.is_blocked_url("https://relatedb.ai/docs/python", pol)
+
+    home = str(Path.home())
+    payload = {
+        "file": {
+            "filename": "invoice.pdf",
+            "path": f"{home}/Downloads/invoice.pdf",
+        },
+        "note": "Contact alice@company.com with key sk-proj-abcdefghijklmnopqrstuv123456\u200b",
+        "blocked_page": {
+            "url": "https://web.whatsapp.com/chat/123",
+            "title": "Secret chat",
+            "domain": "web.whatsapp.com",
+        },
+        "safe_page": {
+            "url": "https://relatedb.ai/docs/python",
+            "title": "Relate docs",
+            "domain": "relatedb.ai",
+        },
+    }
+    clean = privacy.sanitize_for_agent(payload, pol)
+    assert clean["file"]["path"] == "~/Downloads/invoice.pdf"
+    assert "alice@company.com" not in clean["note"] and privacy.REDACTED_EMAIL in clean["note"]
+    assert "sk-proj-" not in clean["note"] and privacy.REDACTED_SECRET in clean["note"]
+    assert "\u200b" not in clean["note"]
+    assert clean["blocked_page"]["title"] == privacy.REDACTED_BLOCKED
+    assert clean["blocked_page"]["url"] == privacy.REDACTED_BLOCKED
+    assert clean["safe_page"]["title"] == "Relate docs"

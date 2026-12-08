@@ -320,6 +320,41 @@ def install_mcp_config(
     return cfg_path, entry
 
 
+def cmd_privacy(args: argparse.Namespace) -> int:
+    from privacy import DEFAULT_BLOCKED_DOMAINS, load_policy, policy_path, save_policy
+
+    pol = load_policy()
+    if args.action == "show":
+        print(f"Privacy policy : {policy_path()}")
+        print(f"Default blocks : {'on' if pol['use_default_blocklist'] else 'off'} "
+              f"({len(DEFAULT_BLOCKED_DOMAINS)} sensitive domains + private LANs)")
+        print(f"Redact emails  : {'on' if pol['redact_emails'] else 'off'}")
+        print(f"Mask home path : {'on' if pol['mask_home_path'] else 'off'}")
+        custom = pol.get("blocked_domains", [])
+        print(f"Custom blocked : {', '.join(custom) if custom else '(none)'}")
+        return 0
+    if args.action == "block":
+        if not args.domains:
+            print("error: specify one or more domains to block (e.g. mail.google.com)", file=sys.stderr)
+            return 2
+        cur = set(pol.get("blocked_domains", []))
+        cur.update(args.domains)
+        pol["blocked_domains"] = sorted(cur)
+        out = save_policy(pol)
+        print(f"Saved {len(pol['blocked_domains'])} custom blocked domain(s) to {out}")
+        return 0
+    if args.action == "unblock":
+        if not args.domains:
+            print("error: specify one or more domains to unblock", file=sys.stderr)
+            return 2
+        rm = {d.strip().lower().removeprefix("www.") for d in args.domains}
+        pol["blocked_domains"] = [d for d in pol.get("blocked_domains", []) if d not in rm]
+        out = save_policy(pol)
+        print(f"Updated custom blocklist ({len(pol['blocked_domains'])} domain(s)) in {out}")
+        return 0
+    return 0
+
+
 def cmd_install_mcp(args: argparse.Namespace) -> int:
     try:
         cfg_path, info = install_mcp_config(
@@ -530,6 +565,11 @@ def build_parser() -> argparse.ArgumentParser:
     im.add_argument("--config", help="custom path to config JSON (overrides default client location)")
     im.add_argument("--uninstall", action="store_true", help="remove Organ from the client config")
     im.set_defaults(func=cmd_install_mcp)
+
+    pr = sub.add_parser("privacy", help="inspect or edit the privacy firewall (blocked domains, redaction)")
+    pr.add_argument("action", choices=["show", "block", "unblock"], nargs="?", default="show")
+    pr.add_argument("domains", nargs="*", help="domains to block or unblock (e.g. mail.google.com web.whatsapp.com)")
+    pr.set_defaults(func=cmd_privacy)
     return p
 
 

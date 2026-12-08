@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
-from privacy import redact_url
+from privacy import is_blocked_url, load_policy, redact_url
 
 from db import open_graph
 
@@ -292,6 +292,7 @@ class SyncReport:
 def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], None] = print) -> SyncReport:
     """Load ONE browser profile into an already-open writable graph."""
     rep = SyncReport(source=src.key)
+    policy = load_policy()
     watermark = 0 if full else graph.get_last_visit_id(src.key)
     rep.last_visit_id = watermark
 
@@ -324,12 +325,19 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                 rep.last_visit_id = max(rep.last_visit_id, r["visit_id"])
                 if (r["transition"] & _CORE_MASK) in _SUBFRAME or not is_web_url(r["url"]):
                     continue
+                if is_blocked_url(r["url"], policy):
+                    continue
                 url = redact_url(r["url"])            # no tokens / signed links in the graph
                 add_page(url, r["title"], chrome_to_unix(r["last_visit_time"]))
                 term = search_term_of(r["url"])
                 if term:
                     add_search(term, url, chrome_to_unix(r["visit_time"]))
-                from_url = redact_url(r["from_url"]) if is_web_url(r["from_url"]) else ""
+                raw_from = r["from_url"]
+                from_url = (
+                    redact_url(raw_from)
+                    if is_web_url(raw_from) and not is_blocked_url(raw_from, policy)
+                    else ""
+                )
                 if from_url and from_url != url:
                     add_page(from_url, r["from_title"], chrome_to_unix(r["from_last_visit_time"]))
                     navs.append({
@@ -347,7 +355,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
         # Re-read fully on every sync: the table is small and the writes are idempotent MERGEs.
         search_pages: dict[str, dict] = {}
         for k in read_search_terms(conn):
-            if not is_web_url(k["url"]) or not (k["term"] or "").strip():
+            if not is_web_url(k["url"]) or not (k["term"] or "").strip() or is_blocked_url(k["url"], policy):
                 continue
             lv = chrome_to_unix(k["last_visit_time"])
             url = redact_url(k["url"])
@@ -364,6 +372,9 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
             path = d["target_path"] or d["current_path"] or ""
             if not path:
                 continue
+            origin_raw = next((u for u in (d["tab_url"], d["referrer"], d["tab_referrer_url"]) if is_web_url(u)), None)
+            if is_blocked_url(origin_raw, policy) or is_blocked_url(d["final_url"], policy):
+                continue
             uid = f"{src.key}:{d['guid'] or d['id']}"
             started = chrome_to_unix(d["start_time"])
             files.append({
@@ -375,8 +386,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                 "source_url": redact_url(d["final_url"]) or "",   # signed S3/GCS links -> REDACTED
             })
             # The page the download was started from: tab URL, else HTTP referrer, else tab referrer.
-            origin = next((redact_url(u) for u in (d["tab_url"], d["referrer"], d["tab_referrer_url"])
-                           if is_web_url(u)), None)
+            origin = redact_url(origin_raw) if origin_raw else None
             if origin:
                 page_rows.setdefault(origin, {"url": origin, "title": "", "domain": domain_of(origin),
                                               "last_visit": started or 0})

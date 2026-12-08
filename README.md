@@ -244,6 +244,7 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
 | `install-mcp [--client claude\|cursor] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop or Cursor's MCP config using the current Python and absolute paths — preserves existing servers. |
+| `privacy [show\|block\|unblock] [DOMAINS...]` | Inspect or manage the privacy firewall (blocked domains like banking/mail/WhatsApp, email/secret redaction, home-path masking). |
 
 ---
 
@@ -305,6 +306,18 @@ database, and `"--read-only"` after it to disable the memory tools.
 
 **Prompts:** `reconstruct_research(topic)`, `where_did_this_come_from(filename)`, `daily_review(day)`, `morning_nudge()`.
 **Resource:** `browsergraph://schema`.
+
+### Safety & Privacy Firewall
+
+Every piece of data passes through [`privacy.py`](privacy.py) at two boundaries — **on ingestion** (`sync`) and **on outbound MCP responses** (`sanitize_for_agent` in `mcp_server.py`, covering all 14 tools including `run_cypher`):
+
+- **Sensitive domains blocked by default:** password managers (`1password.com`, `bitwarden.com`, …), banking/payment portals, and private/LAN hosts (`localhost`, `127.0.0.1`, `192.168.*`, `10.*`, `*.local`) are skipped during `sync` and masked if already present. Add your own anytime:
+  ```bash
+  python cli.py privacy block mail.google.com web.whatsapp.com
+  python cli.py privacy show
+  ```
+- **Secrets, PII & local path scrubbing before Claude sees anything:** API keys/tokens/JWTs (`sk-…`, `ghp_…`, `AKIA…`, `AIza…`, `eyJ…`), secret URL query parameters (`?token=`, `?code=`, signed S3/GCS links), email addresses (`[REDACTED_EMAIL]`), your local home path (`/Users/you/…` → `~/…`), and invisible zero-width/BiDi prompt-injection characters are automatically stripped or masked before leaving the machine.
+- **Read-only history + strict local bridge:** history is read-only for agents (enforced by Relate's `read_only=True` connection), `--read-only` hides memory-writing tools completely, and the extension bridge binds `127.0.0.1` only with custom-header + extension-origin checks.
 
 ### Safety model
 
