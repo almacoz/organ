@@ -193,10 +193,10 @@ def execute_tool(
             else:
                 with open_graph(db_path, read_only=False) as g:
                     result = g.annotate(
-                        str(args.get("target", "")),
-                        note=args.get("note"),
-                        tags=args.get("tags"),
-                        project=args.get("project"),
+                        str(args.get("target") or ""),
+                        note=str(args.get("note") or ""),
+                        tags=args.get("tags") or [],
+                        project=str(args.get("project") or ""),
                     )
         else:
             with open_graph(db_path, read_only=True) as g:
@@ -207,7 +207,7 @@ def execute_tool(
                 elif name == "find_searches":
                     result = g.find_searches(str(args.get("keyword", "")), limit=_clamp(args.get("limit"), 1, 10, 5))
                 elif name == "what_was_i_doing":
-                    result = g.what_was_i_doing(start=args.get("start"), end=args.get("end"), limit=_clamp(args.get("limit"), 1, 20, 8))
+                    result = g.timeline(start=args.get("start"), end=args.get("end"), limit=_clamp(args.get("limit"), 1, 20, 8))
                 elif name == "find_connection":
                     result = g.find_connection(str(args.get("a", "")), str(args.get("b", "")))
                 elif name == "list_open_loops":
@@ -215,7 +215,11 @@ def execute_tool(
                 elif name == "get_top_connected_domains":
                     result = g.top_connected_domains(limit=_clamp(args.get("limit"), 1, 30, 10))
                 elif name == "recall":
-                    result = g.recall(query=args.get("query"), tag=args.get("tag"), project=args.get("project"))
+                    result = g.recall(
+                        query=str(args.get("query") or ""),
+                        tag=str(args.get("tag") or ""),
+                        project=str(args.get("project") or ""),
+                    )
                 else:
                     result = {"error": f"Unknown tool: {name}"}
     except (GraphNotFoundError, GraphLockedError, ValueError) as exc:

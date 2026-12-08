@@ -533,3 +533,20 @@ def test_ollama_agent_tool_loop(writable, tmp_path):
     assert "invoice-8841.pdf" in reply
     assert called == ["find_file_origin"]
     assert trace_file.is_file() and "find_file_origin" in trace_file.read_text(encoding="utf-8")
+
+    # Smoke-test every tool exposed to Ollama so no method name can drift from db.Graph.
+    samples = {
+        "find_file_origin": {"filename_query": "invoice"},
+        "trace_research_session": {"keyword": "relate"},
+        "find_searches": {"keyword": "sqlite"},
+        "what_was_i_doing": {"start": "7d", "end": "now"},
+        "find_connection": {"a": "invoice-8841.pdf", "b": "mail"},
+        "list_open_loops": {},
+        "get_top_connected_domains": {},
+        "annotate": {"target": "invoice-8841.pdf", "note": "checked"},
+        "recall": {"query": "checked"},
+    }
+    assert set(samples) == {t["function"]["name"] for t in ollama_agent.TOOLS}
+    for tool_name, tool_args in samples.items():
+        res = ollama_agent.execute_tool(tool_name, tool_args, db_path=str(writable))
+        assert isinstance(res, dict) and "Unknown tool" not in str(res.get("error", ""))
