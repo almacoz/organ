@@ -87,8 +87,8 @@ TOOLS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "start": {"type": "string", "description": "Window start ('yesterday', '7d', ISO date)."},
-                    "end": {"type": "string", "description": "Window end ('now', 'today', ISO date)."},
+                    "start": {"type": "string", "description": "Window start ('today', 'yesterday', '7d', ISO date)."},
+                    "end": {"type": "string", "description": "Window end ('now' for up to right now, 'today' for midnight, or ISO date). For today's activity use start='today', end='now'."},
                     "limit": {"type": "integer", "default": 8},
                 },
             },
@@ -207,7 +207,10 @@ def execute_tool(
                 elif name == "find_searches":
                     result = g.find_searches(str(args.get("keyword", "")), limit=_clamp(args.get("limit"), 1, 10, 5))
                 elif name == "what_was_i_doing":
-                    result = g.timeline(start=args.get("start"), end=args.get("end"), limit=_clamp(args.get("limit"), 1, 20, 8))
+                    s_val, e_val = args.get("start"), args.get("end")
+                    if isinstance(s_val, str) and isinstance(e_val, str) and s_val.strip().lower() == "today" and e_val.strip().lower() == "today":
+                        e_val = "now"
+                    result = g.timeline(start=s_val, end=e_val, limit=_clamp(args.get("limit"), 1, 20, 8))
                 elif name == "find_connection":
                     result = g.find_connection(str(args.get("a", "")), str(args.get("b", "")))
                 elif name == "list_open_loops":
