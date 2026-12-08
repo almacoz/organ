@@ -21,7 +21,7 @@ from agent_trace import append_call
 from db import GraphLockedError, GraphNotFoundError, open_graph
 from privacy import sanitize_for_agent
 
-DEFAULT_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+DEFAULT_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 DEFAULT_MODEL = os.environ.get("ORGAN_OLLAMA_MODEL", "qwen2.5:7b")
 
 _SYSTEM_PROMPT = (
@@ -249,9 +249,20 @@ def ollama_chat(
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace").strip()
+            detail = json.loads(raw).get("error", raw) if raw.startswith("{") else raw
+        except Exception:
+            detail = str(exc.reason)
+        raise RuntimeError(
+            f"Ollama returned HTTP {exc.code} for model `{model}` at {host}: {detail}"
+        ) from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(
             f"Cannot reach Ollama at {host} ({exc.reason}). "

@@ -654,8 +654,8 @@ def build_parser() -> argparse.ArgumentParser:
     ch = sub.add_parser("chat", help="100% local chat agent over your graph using Ollama (zero cloud)")
     ch.add_argument("--model", default=os.environ.get("ORGAN_OLLAMA_MODEL", "qwen2.5:7b"),
                     help="local Ollama model with tool-calling support (default: qwen2.5:7b)")
-    ch.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
-                    help="Ollama server URL (default: http://127.0.0.1:11434)")
+    ch.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
+                    help="Ollama server URL (default: http://localhost:11434)")
     ch.add_argument("--read-only", action="store_true", help="disable memory writes (annotate)")
     ch.add_argument("--trace", help="record tool calls to JSONL for `view --agent-trace`")
     ch.add_argument("--ask", nargs="+", help="one-shot question (omit for interactive chat)")
