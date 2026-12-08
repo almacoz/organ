@@ -1,0 +1,4 @@
+{
+  "extName": { "message": "Organ — close your tabs without fear" },
+  "extDesc": { "message": "Save your tabs to your local graph (Relate by Neo4j), close them, and get reminded of what you left pending." }
+}

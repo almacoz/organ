@@ -1,0 +1,156 @@
+"""
+server.py - tiny local HTTP bridge between the browser extension and the graph.
+
+    python cli.py serve            # http://127.0.0.1:47811
+
+The extension (extension/) talks only to this process; nothing leaves the machine.
+
+Endpoints (JSON):
+    GET  /health                  -> {"ok": true, ...}
+    POST /tabs     {tabs, close}  -> save a snapshot of open tabs; close=true marks them 'parked'
+    GET  /loops                   -> pending tabs + reminders, with graph context
+    POST /nudges   {}             -> what to notify now (and mark it as notified)
+    POST /resolve  {id, action, days} -> mark a loop done / snooze it
+
+Who may call it:
+    * only 127.0.0.1 / localhost (Host header checked too, against DNS rebinding);
+    * every request must carry `X-BrowserGraph: 1`. A web page cannot send a custom header to
+      another origin without a CORS preflight, and this server answers no preflight, so ordinary
+      websites can neither read nor write through it;
+    * if an Origin header is present it must be a browser-extension origin.
+"""
+from __future__ import annotations
+
+import json
+from urllib.parse import parse_qs
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+
+import loops
+from db import GraphLockedError, open_graph
+
+DEFAULT_PORT = 47811
+MAX_BODY = 2_000_000
+_EXT_ORIGINS = ("chrome-extension://", "moz-extension://", "safari-web-extension://", "extension://")
+
+
+class _State:
+    db: str | None = None
+    sync_every: float = 0          # seconds; 0 = never sync from the server
+    last_sync: float = 0.0
+    log = staticmethod(lambda msg: print(msg, file=sys.stderr))
+
+
+def _maybe_sync() -> None:
+    """Keep the history layer fresh so new tabs get their search / download context."""
+    if not _State.sync_every or time.time() - _State.last_sync < _State.sync_every:
+        return
+    _State.last_sync = time.time()
+    try:
+        from sync import sync
+        sync(_State.db, log=lambda m: None)
+    except Exception as exc:  # history locked, no browser found... the bridge keeps working
+        _State.log(f"sync skipped: {exc}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BrowserGraph/1"
+
+    # -- guards -------------------------------------------------------------- #
+    def _allowed(self) -> str | None:
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host not in ("127.0.0.1", "localhost"):
+            return "bad host"
+        if self.headers.get("X-BrowserGraph") != "1":
+            return "missing X-BrowserGraph header"
+        origin = self.headers.get("Origin")
+        if origin and not origin.startswith(_EXT_ORIGINS):
+            return "origin not allowed"
+        return None
+
+    def _send(self, code: int, payload: Any) -> None:
+        body = json.dumps(payload, ensure_ascii=False, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise ValueError("body too large")
+        data = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        if not isinstance(data, dict):
+            raise ValueError("JSON object expected")
+        return data
+
+    def log_message(self, fmt: str, *args: Any) -> None:   # quiet by default
+        pass
+
+    # -- routes -------------------------------------------------------------- #
+    def do_OPTIONS(self) -> None:        # no CORS preflight is ever approved
+        self._send(403, {"error": "forbidden"})
+
+    def do_GET(self) -> None:
+        self._dispatch("GET")
+
+    def do_POST(self) -> None:
+        self._dispatch("POST")
+
+    def _dispatch(self, method: str) -> None:
+        why = self._allowed()
+        if why:
+            return self._send(403, {"error": why})
+        path, _, query = self.path.partition("?")
+        path = path.rstrip("/") or "/"
+        # The extension sends the browser UI language (?lang=es-CO); English otherwise.
+        lang = loops.lang_of(parse_qs(query).get("lang", [""])[0] or self.headers.get("Accept-Language", ""))
+        try:
+            body = self._body() if method == "POST" else {}
+            if (method, path) == ("GET", "/health"):
+                with open_graph(_State.db, read_only=False) as g:
+                    st = g.stats()
+                return self._send(200, {"ok": True, "tabs": st.get("tabs", 0), "reminders": st.get("reminders", 0),
+                                        "pages": st.get("pages", 0), "files": st.get("files", 0)})
+            if (method, path) == ("POST", "/tabs"):
+                _maybe_sync()
+                tabs = body.get("tabs") or []
+                if not isinstance(tabs, list):
+                    raise ValueError("tabs must be a list")
+                with open_graph(_State.db) as g:
+                    res = g.save_tabs(tabs, close=bool(body.get("close")))
+                _State.log(f"tabs: saved {res['saved_count']}{' (parked)' if res['parked'] else ''}")
+                return self._send(200, res)
+            if (method, path) == ("GET", "/loops"):
+                with open_graph(_State.db) as g:
+                    return self._send(200, g.open_loops(limit=60, lang=lang))
+            if (method, path) == ("POST", "/nudges"):
+                _maybe_sync()
+                with open_graph(_State.db) as g:
+                    return self._send(200, {"nudges": g.due_nudges(mark=body.get("mark", True) is not False, lang=lang)})
+            if (method, path) == ("POST", "/resolve"):
+                with open_graph(_State.db) as g:
+                    res = g.resolve_loop(str(body.get("id", "")), str(body.get("action", "done")),
+                                         float(body.get("days", 1)))
+                return self._send(400 if "error" in res else 200, res)
+            return self._send(404, {"error": "not found"})
+        except GraphLockedError as exc:
+            return self._send(503, {"error": str(exc)})
+        except (ValueError, json.JSONDecodeError) as exc:
+            return self._send(400, {"error": str(exc)})
+
+
+def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0) -> None:
+    _State.db, _State.sync_every = db, sync_every
+    httpd = HTTPServer(("127.0.0.1", port), Handler)
+    print(f"BrowserGraph bridge on http://127.0.0.1:{port}  (Ctrl+C to stop)", file=sys.stderr)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

@@ -1,0 +1,86 @@
+// Organ service worker: periodic tab snapshots + reminder notifications.
+importScripts("i18n.js", "api.js");
+
+const SNAPSHOT_MIN = 10;   // keep the graph's view of open tabs fresh
+const NUDGE_MIN = 30;      // ask the bridge what deserves a reminder
+
+function schedule() {
+  chrome.alarms.create("snapshot", { delayInMinutes: 0.2, periodInMinutes: SNAPSHOT_MIN });
+  chrome.alarms.create("nudge", { delayInMinutes: 1, periodInMinutes: NUDGE_MIN });
+}
+chrome.runtime.onInstalled.addListener(schedule);
+chrome.runtime.onStartup.addListener(schedule);
+
+async function setBadge(n) {
+  await chrome.action.setBadgeBackgroundColor({ color: "#4f46e5" });
+  await chrome.action.setBadgeText({ text: n ? String(n) : "" });
+}
+
+async function pollNudges() {
+  const { nudges = [] } = await bgApi("/nudges", {});
+  const { notifUrls = {} } = await chrome.storage.local.get("notifUrls");
+  for (const n of nudges) {
+    const nid = "bg|" + n.id;
+    notifUrls[nid] = { url: n.url, loop: n.id };
+    chrome.notifications.create(nid, {
+      type: "basic",
+      iconUrl: "icons/128.png",
+      title: n.title,
+      message: n.message,
+      buttons: n.url ? [{ title: T.btnOpen }, { title: T.btnDone }] : [{ title: T.btnOpen }],
+      priority: 1,
+    });
+  }
+  await chrome.storage.local.set({ notifUrls });
+  return nudges.length;
+}
+
+async function refreshBadge() {
+  const res = await bgApi("/loops");
+  await setBadge((res.loops || []).filter(l => l.due).length + (res.reminders || []).filter(r => r.overdue).length);
+}
+
+chrome.alarms.onAlarm.addListener(async alarm => {
+  try {
+    if (alarm.name === "snapshot") await bgSnapshot(false);
+    if (alarm.name === "nudge") await pollNudges();
+    await refreshBadge();
+  } catch (e) {
+    await chrome.action.setBadgeBackgroundColor({ color: "#9ca3af" });
+    await chrome.action.setBadgeText({ text: "off" });   // bridge not running: stay quiet
+  }
+});
+
+async function entry(nid) {
+  const { notifUrls = {} } = await chrome.storage.local.get("notifUrls");
+  return notifUrls[nid];
+}
+chrome.notifications.onClicked.addListener(async nid => {
+  const e = await entry(nid);
+  if (e && e.url) chrome.tabs.create({ url: e.url });
+  else chrome.tabs.create({ url: chrome.runtime.getURL("popup.html?full=1") });   // the daily digest
+  chrome.notifications.clear(nid);
+});
+chrome.notifications.onButtonClicked.addListener(async (nid, idx) => {
+  const e = await entry(nid);
+  if (!e) return;
+  if (idx === 0) chrome.tabs.create({ url: e.url || chrome.runtime.getURL("popup.html?full=1") });
+  if (idx === 1 && !e.loop.startsWith("digest:")) await bgApi("/resolve", { id: e.loop, action: "done" }).catch(() => {});
+  chrome.notifications.clear(nid);
+  refreshBadge().catch(() => {});
+});
+
+// The popup asks the worker to do the work, so closing tabs finishes even if the popup closes.
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  const run = {
+    save: () => bgSnapshot(false),
+    park: () => bgSnapshot(true),
+    nudgeNow: () => pollNudges(),
+    reopen: () => bgReopenLast(),
+    discard: () => bgDiscard(),
+  }[msg && msg.cmd];
+  if (!run) return false;
+  run().then(r => { refreshBadge().catch(() => {}); reply({ ok: true, result: r }); })
+       .catch(e => reply({ ok: false, error: String(e.message || e) }));
+  return true;   // async reply
+});

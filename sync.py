@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
+from privacy import redact_url
+
 from db import open_graph
 
 # --------------------------------------------------------------------------- #
@@ -322,14 +324,16 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                 rep.last_visit_id = max(rep.last_visit_id, r["visit_id"])
                 if (r["transition"] & _CORE_MASK) in _SUBFRAME or not is_web_url(r["url"]):
                     continue
-                add_page(r["url"], r["title"], chrome_to_unix(r["last_visit_time"]))
+                url = redact_url(r["url"])            # no tokens / signed links in the graph
+                add_page(url, r["title"], chrome_to_unix(r["last_visit_time"]))
                 term = search_term_of(r["url"])
                 if term:
-                    add_search(term, r["url"], chrome_to_unix(r["visit_time"]))
-                if is_web_url(r["from_url"]) and r["from_url"] != r["url"]:
-                    add_page(r["from_url"], r["from_title"], chrome_to_unix(r["from_last_visit_time"]))
+                    add_search(term, url, chrome_to_unix(r["visit_time"]))
+                from_url = redact_url(r["from_url"]) if is_web_url(r["from_url"]) else ""
+                if from_url and from_url != url:
+                    add_page(from_url, r["from_title"], chrome_to_unix(r["from_last_visit_time"]))
                     navs.append({
-                        "src": r["from_url"], "dst": r["url"],
+                        "src": from_url, "dst": url,
                         "visit_id": f"{src.key}:{r['visit_id']}",
                         "timestamp": chrome_to_unix(r["visit_time"]),
                         "transition": transition_name(r["transition"]),
@@ -346,9 +350,10 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
             if not is_web_url(k["url"]) or not (k["term"] or "").strip():
                 continue
             lv = chrome_to_unix(k["last_visit_time"])
-            search_pages[k["url"]] = {"url": k["url"], "title": k["title"] or "",
-                                      "domain": domain_of(k["url"]), "last_visit": lv or 0}
-            add_search(normalize_term(k["term"]), k["url"], lv)
+            url = redact_url(k["url"])
+            search_pages[url] = {"url": url, "title": k["title"] or "",
+                                 "domain": domain_of(url), "last_visit": lv or 0}
+            add_search(normalize_term(k["term"]), url, lv)
         graph.upsert_pages(search_pages.values())   # results page may predate the watermark
         graph.upsert_searches(searches.values())
         rep.searches = len(searches)
@@ -367,10 +372,11 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                 "path": path,
                 "mime_type": d["mime_type"] or "",
                 "downloaded_at": chrome_to_unix(d["end_time"]) or started,
-                "source_url": d["final_url"] or "",
+                "source_url": redact_url(d["final_url"]) or "",   # signed S3/GCS links -> REDACTED
             })
             # The page the download was started from: tab URL, else HTTP referrer, else tab referrer.
-            origin = next((u for u in (d["tab_url"], d["referrer"], d["tab_referrer_url"]) if is_web_url(u)), None)
+            origin = next((redact_url(u) for u in (d["tab_url"], d["referrer"], d["tab_referrer_url"])
+                           if is_web_url(u)), None)
             if origin:
                 page_rows.setdefault(origin, {"url": origin, "title": "", "domain": domain_of(origin),
                                               "last_visit": started or 0})

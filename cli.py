@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 from db import GraphLockedError, GraphNotFoundError, open_graph
 
@@ -145,6 +146,57 @@ def cmd_recall(args: argparse.Namespace) -> int:
                                                 project=args.project or "", limit=args.limit)) or 0, args.db)
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from server import serve
+    from db import parse_when
+    every = 0
+    if args.sync_every:
+        every = time.time() - parse_when(args.sync_every)   # '15m' -> 900 s
+    serve(args.db, port=args.port, sync_every=every)
+    return 0
+
+
+def _print_loops(res: dict) -> None:
+    if not res["loops"] and not res["reminders"]:
+        print("No open loops. Save your tabs from the browser extension (or `serve` is not running).")
+    for r in res["reminders"]:
+        flag = "⏰ due" if r["overdue"] else f"⏰ {r['due_at']}"
+        print(f"{flag}  {r['text']}  — {r['about'].get('title') or ''}   [{r['id']}]")
+    for l in res["loops"]:
+        mark = "💤" if l["snoozed_until"] else ("❗" if l["due"] else "  ")
+        print(f"{mark}{l['emoji']} [{l['status']:<6}] {l['title'][:70]}  ({l['domain']}, {l['idle']})")
+        ctx = l["context"]
+        if ctx.get("searched_for"):
+            print(f"      🔍 you got there searching \"{ctx['searched_for'][0]}\"")
+        if ctx.get("downloads"):
+            print(f"      ⬇ you downloaded: {', '.join(ctx['downloads'][:3])}")
+        for note in ctx.get("agent_memory", {}).get("notes", [])[:1]:
+            print(f"      🧠 {note}")
+
+
+def cmd_loops(args: argparse.Namespace) -> int:
+    def run(g):
+        if args.nudges:
+            for n in g.due_nudges(mark=False, max_items=10):
+                print(f"{n['title']}: {n['message']}")
+            return 0
+        res = g.open_loops(kind=args.kind or "", include_done=args.all, limit=args.limit)
+        _dump(res) if args.json else _print_loops(res)
+        return 0
+    return _with_graph(run, args.db)
+
+
+def cmd_remind(args: argparse.Namespace) -> int:
+    try:
+        with open_graph(args.db) as g:
+            res = g.remind(args.target, args.text, args.when)
+    except (GraphLockedError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    _dump(res)
+    return 0 if "saved" in res else 1
+
+
 def cmd_view(args: argparse.Namespace) -> int:
     import webbrowser
     from viewer import write_viewer
@@ -188,6 +240,9 @@ def cmd_demo(args: argparse.Namespace) -> int:
     for p in demo.glob("demo.rl*"):
         shutil.rmtree(p) if p.is_dir() else p.unlink()
     sync(db, history_path=hist, full=True, log=lambda m: print("     " + m.strip()))
+    from agent_trace import seed_demo_tabs
+    n_tabs = seed_demo_tabs(open_graph, db)    # what the extension sends on "Guardar y cerrar todo"
+    print(f"     + {n_tabs} open tabs saved and closed (demo/demo_tabs.json)")
     print("3/4  running the scripted agent questions through the MCP tool functions")
     trace = run_demo_script(open_graph, db)
     for i, st in enumerate(trace["steps"], 1):
@@ -197,7 +252,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
         data = g.export_graph()
     out = write_viewer(data, Path(args.out) if args.out else demo / "index.html",
                        title="BrowserGraph — demo", agent_trace=trace)
-    print(f"\nOpen {out.resolve()}  (tab 🤖 Agente → ▶ Reproducir)")
+    print(f"\nOpen {out.resolve()}  (🤖 Agent tab → ▶ Play)")
     if not args.no_open:
         webbrowser.open(out.resolve().as_uri())
     return 0
@@ -352,6 +407,25 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--project")
     r.add_argument("--limit", type=int, default=20)
     r.set_defaults(func=cmd_recall)
+
+    sv = sub.add_parser("serve", help="local bridge for the browser extension (save / close tabs, nudges)")
+    sv.add_argument("--port", type=int, default=47811)
+    sv.add_argument("--sync-every", help="also re-sync browser history this often, e.g. 15m (default: off)")
+    sv.set_defaults(func=cmd_serve)
+
+    lp = sub.add_parser("loops", help="open loops: saved tabs and reminders, with their graph context")
+    lp.add_argument("--kind", choices=["course", "shopping", "application", "work", "reading", "video", "other"])
+    lp.add_argument("--all", action="store_true", help="include finished ones")
+    lp.add_argument("--nudges", action="store_true", help="show what would be notified now (does not mark)")
+    lp.add_argument("--limit", type=int, default=30)
+    lp.add_argument("--json", action="store_true")
+    lp.set_defaults(func=cmd_loops)
+
+    rm = sub.add_parser("remind", help="schedule a reminder about a page or file")
+    rm.add_argument("target", help="URL or file name")
+    rm.add_argument("text")
+    rm.add_argument("--when", default="tomorrow", help="'tomorrow', 'in 2h', 'en 3d', 'next week' or ISO time")
+    rm.set_defaults(func=cmd_remind)
 
     m = sub.add_parser("mcp", help="start the MCP server (stdio) for Claude Desktop / Cursor / Claude Code")
     m.add_argument("--read-only", action="store_true", help="do not expose the annotation (write) tools")

@@ -82,7 +82,7 @@ def write_viewer(graph_data: dict[str, Any], out_path: str | Path, *, title: str
 
 
 _TEMPLATE = """<!doctype html>
-<html lang="es" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -355,13 +355,13 @@ _TEMPLATE = """<!doctype html>
     top: 68px;
     left: 14px;
     bottom: 62px;
-    width: 286px;
+    width: 306px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
   .drawer-left.collapsed {
-    transform: translateX(-310px);
+    transform: translateX(-330px);
     opacity: 0;
     pointer-events: none;
   }
@@ -438,6 +438,24 @@ _TEMPLATE = """<!doctype html>
   }
   .pill.hot { background: var(--hot-pill-bg); color: var(--hot-pill-text); border: 1px solid var(--hot-pill-border); }
   .pill.file { background: var(--file-pill-bg); color: var(--file-pill-text); border: 1px solid var(--file-pill-border); }
+  .seg-sm button { font-size: 11.5px; padding: 5px 7px; white-space: nowrap; }
+  #drawer-left .drawer-head { padding: 10px 8px 8px; gap: 4px; }
+  .day-head {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--muted); padding: 8px 4px 0;
+  }
+  .day-head:first-child { padding-top: 0; }
+  .story-row { display: flex; gap: 8px; align-items: baseline; }
+  .story-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .story-row .story-title { margin-bottom: 0; }
+  .story-sub { margin: 4px 0 0 42px; font-size: 11px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .story-sub b { color: var(--file-pill-text); font-weight: 600; }
+  .story-files { list-style: none; margin: 6px 0 0 42px; padding: 0; font-size: 12px; }
+  .story-files li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; }
+  .file-row { padding: 8px 10px; }
+  .loop-due { border-left: 3px solid var(--hot); }
+  .file-row .story-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .story-sources {
     margin-top: 6px;
     font-size: 11px;
@@ -833,7 +851,7 @@ _TEMPLATE = """<!doctype html>
     <button id="btn-story" class="active" type="button">Una historia</button>
     <button id="btn-all" type="button">Mapa general</button>
   </div>
-  <select id="sort-select" aria-label="Ordenar historias">
+  <select id="sort-select" aria-label="Ordenar historias" style="display:none">
     <option value="recent">Más recientes</option>
     <option value="hot">Más activas 🔥</option>
     <option value="downloads">Con descargas 📄</option>
@@ -850,9 +868,13 @@ _TEMPLATE = """<!doctype html>
 </div>
 
 <!-- Left Floating Drawer: Stories -->
-<aside class="island drawer-left" id="drawer-left" aria-label="Temas e historias">
+<aside class="island drawer-left" id="drawer-left" aria-label="Historial">
   <div class="drawer-head">
-    <h2>Temas e Historias</h2>
+    <div class="seg seg-sm" id="left-mode">
+      <button class="active" data-mode="sessions" type="button" title="Lo que visitaste, agrupado por sesión y día">🕘 Visitas</button>
+      <button data-mode="files" type="button" title="Todo lo que descargaste y de dónde vino">⬇ Descargas</button>
+      <button data-mode="loops" type="button" id="left-mode-loops" title="Pestañas que guardaste o cerraste con la extensión, y recordatorios" hidden>📌 Pendientes</button>
+    </div>
     <span id="story-count" class="count-pill">0</span>
   </div>
   <div class="story-list" id="story-list"></div>
@@ -931,6 +953,44 @@ _TEMPLATE = """<!doctype html>
 <script id="graph-data" type="application/json">__GRAPH_JSON__</script>
 <script>
 (() => {
+  // English by default; Spanish when the browser's language is Spanish.
+  const LANG = String(navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
+  const L = (es, en) => LANG === "es" ? es : en;
+  document.documentElement.lang = LANG;
+  if (LANG === "en") {
+    // Static markup is written in Spanish; swap visible text, titles and placeholders for English.
+    const EN = {
+      "Pizarra de historias de navegación": "Board of browsing stories",
+      "Mostrar u ocultar lista de historias": "Show or hide the list", "Buscar tema, archivo o sitio…": "Search topic, file or site…",
+      "Buscar": "Search", "Una historia": "One story", "Mapa general": "Overview", "Ordenar historias": "Sort stories",
+      "Abrir sitios ↗": "Open sites ↗", "Mostrar u ocultar panel de detalles": "Show or hide details",
+      "Cambiar entre tema claro y oscuro": "Toggle light / dark theme", "Historial": "History",
+      "Lo que visitaste, agrupado por sesión y día": "What you visited, grouped by session and day",
+      "🕘 Visitas": "🕘 Visits", "Todo lo que descargaste y de dónde vino": "Everything you downloaded and where it came from",
+      "⬇ Descargas": "⬇ Downloads", "📌 Pendientes": "📌 Pending",
+      "Pestañas que guardaste o cerraste con la extensión, y recordatorios": "Tabs you saved or closed with the extension, and reminders",
+      "Detalles": "Details", "Páginas clave": "Key pages", "🔥 Clave": "🔥 Key", "🌐 Fuentes": "🌐 Sources", "🤖 Agente": "🤖 Agent",
+      "Haz clic en cualquier tarjeta del lienzo para ver su recorrido y abrir el sitio.": "Click any card on the canvas to see its trail and open the site.",
+      "Páginas más conectadas": "Most connected pages", "Fuentes de esta vista": "Sources in this view",
+      "Sitios que más conectas": "Sites you connect the most", "Página": "Page", "Destacada": "Key page", "Archivo": "File",
+      "Atajos de teclado": "Keyboard shortcuts", "centrar": "center", "historias": "stories", "buscar": "search", "limpiar": "clear",
+      "Doble clic para abrir": "Double-click to open", "Alejar": "Zoom out", "Acercar": "Zoom in", "Ajustar al lienzo": "Fit to canvas",
+      "Vista previa de imagen": "Image preview", "Abrir archivo ↗": "Open file ↗", "Cerrar ✕": "Close ✕",
+    };
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const k = n.nodeValue.trim();
+      if (EN[k]) n.nodeValue = n.nodeValue.replace(k, EN[k]);
+    }
+    document.querySelectorAll("[title],[placeholder],[aria-label]").forEach(el => {
+      for (const a of ["title", "placeholder", "aria-label"]) {
+        const v = el.getAttribute(a);
+        if (v && EN[v]) el.setAttribute(a, EN[v]);
+      }
+    });
+  }
+  // Loop ages come from the graph in English ("5 days"); translate the units for Spanish.
+  const age = t => LANG === "es" ? String(t || "").replace("hours", "horas").replace("hour", "hora").replace("days", "días").replace("day", "día") : t;
   const data = JSON.parse(document.getElementById("graph-data").textContent);
   const root = document.documentElement;
   const svg = document.getElementById("svg");
@@ -999,7 +1059,7 @@ _TEMPLATE = """<!doctype html>
   function setTheme(theme) {
     root.setAttribute("data-theme", theme);
     themeBtn.textContent = theme === "dark" ? "☀️" : "🌙";
-    themeBtn.title = theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
+    themeBtn.title = theme === "dark" ? L("Cambiar a tema claro", "Switch to light theme") : L("Cambiar a tema oscuro", "Switch to dark theme");
     try { localStorage.setItem("browsergraph_theme", theme); } catch {}
   }
   let savedTheme = "light";
@@ -1093,9 +1153,11 @@ _TEMPLATE = """<!doctype html>
     const maxHeat = Math.max(...compNodes.map(x => x.heat || 0));
     const hotNode = [...pages].sort((a, b) => (b.heat || 0) - (a.heat || 0) || (b.ts || 0) - (a.ts || 0))[0] || compNodes[0];
 
-    let title = hotNode ? hotNode.title : `Historia #${storySeq}`;
-    if (files.length === 1) title = `${files[0].title} ← ${clip(hotNode.title, 40)}`;
-    else if (files.length > 1) title = `${clip(hotNode.title, 42)} (+${files.length} archivos)`;
+    const tsList = compNodes.map(x => x.ts || 0).filter(Boolean);
+    const minTs = tsList.length ? Math.min(...tsList) : 0;
+    const searchNode = pages.find(p => (p.title || "").startsWith("🔍"));
+    let title = searchNode ? searchNode.title : (hotNode ? hotNode.title : `${L("Sesión", "Session")} #${storySeq}`);
+    if (!searchNode && !pages.length && files.length) title = files[0].title;
 
     stories.push({
       id: `story-${storySeq++}`,
@@ -1108,6 +1170,7 @@ _TEMPLATE = """<!doctype html>
       sources,
       hotNode,
       maxTs,
+      minTs,
       maxHeat,
       searchBlob: compNodes.map(x => `${x.title} ${x.url || ""} ${x.path || ""} ${x.domain || ""}`).join(" ").toLowerCase(),
       hidden: Math.max(0, ...compNodes.map(x => x.story_hidden_pages || 0)),
@@ -1290,9 +1353,9 @@ _TEMPLATE = """<!doctype html>
       currentNodes = [];
       currentEdges = [];
       currentActiveStory = null;
-      pillTitleEl.textContent = "Sin coincidencias";
-      pillSubEl.textContent = "Prueba con otra búsqueda";
-      sourcesChipsEl.innerHTML = `<span class="meta">Sin fuentes</span>`;
+      pillTitleEl.textContent = L("Sin coincidencias", "No matches");
+      pillSubEl.textContent = L("Prueba con otra búsqueda", "Try another search");
+      sourcesChipsEl.innerHTML = `<span class="meta">${L("Sin fuentes", "No sources")}</span>`;
       return;
     }
 
@@ -1305,17 +1368,17 @@ _TEMPLATE = """<!doctype html>
       layoutStory(active, 30);
 
       pillTitleEl.textContent = clip(active.title, 44);
-      pillSubEl.textContent = `${active.pages.length} págs · ${active.files.length} archivos`;
+      pillSubEl.textContent = `${active.pages.length} ${L("págs", "pages")} · ${active.files.length} ${L("archivos", "files")}`;
       const nOpen = Math.min(active.pages.length, 6);
       openStoryBtn.style.display = "";
-      openStoryBtn.textContent = `Abrir ${nOpen} sitio${nOpen === 1 ? "" : "s"} ↗`;
+      openStoryBtn.textContent = L(`Abrir ${nOpen} sitio${nOpen === 1 ? "" : "s"} ↗`, `Open ${nOpen} site${nOpen === 1 ? "" : "s"} ↗`);
     } else {
       currentActiveStory = null;
       shownStories = filtered.slice(0, 8);
       let y = 30;
       for (const s of shownStories) y += layoutStory(s, y);
-      pillTitleEl.textContent = `Mapa general (${shownStories.length} historias)`;
-      pillSubEl.textContent = "Haz clic en una historia para aislarla";
+      pillTitleEl.textContent = `${L("Mapa general", "Overview")} (${shownStories.length} ${L("historias", "stories")})`;
+      pillSubEl.textContent = L("Haz clic en una historia para aislarla", "Click a story to isolate it");
       openStoryBtn.style.display = "none";
     }
 
@@ -1327,7 +1390,7 @@ _TEMPLATE = """<!doctype html>
       ? viewSources.slice(0, 16).map(d =>
           `<span class="chip${activeDomainFilter === d ? " active" : ""}" data-domain="${esc(d)}">${esc(d)}</span>`
         ).join("")
-      : `<span class="meta">Sin fuentes</span>`;
+      : `<span class="meta">${L("Sin fuentes", "No sources")}</span>`;
     sourcesChipsEl.querySelectorAll(".chip").forEach(ch => {
       ch.addEventListener("click", () => {
         const d = ch.getAttribute("data-domain");
@@ -1534,8 +1597,8 @@ _TEMPLATE = """<!doctype html>
     const next = [...new Map((outgoing.get(id) || []).map(e => [e.target, nodeById.get(e.target)])).values()];
 
     const kindBadge = n.kind === "file"
-      ? "Archivo descargado"
-      : (isHot(n) ? "🔥 Página destacada" : "Página web");
+      ? L("Archivo descargado", "Downloaded file")
+      : (isHot(n) ? L("🔥 Página destacada", "🔥 Key page") : L("Página web", "Web page"));
 
     let html = `<div class="section-label">${kindBadge}</div>`;
     html += `<p class="detail-title">${esc(n.title)}</p>`;
@@ -1546,7 +1609,7 @@ _TEMPLATE = """<!doctype html>
         html += `
           <div class="preview-box">
             <img id="insp-thumb" class="preview-img" src="${esc(n.file_uri)}" alt="${esc(n.title)}">
-            <div class="preview-caption"><span>Vista previa</span><span>Clic para expandir ⤢</span></div>
+            <div class="preview-caption"><span>${L("Vista previa", "Preview")}</span><span>${L("Clic para expandir ⤢", "Click to expand ⤢")}</span></div>
           </div>`;
       } else if (fk === "pdf") {
         html += `
@@ -1554,36 +1617,36 @@ _TEMPLATE = """<!doctype html>
             <div class="pdf-badge">PDF</div>
             <div style="min-width:0;flex:1">
               <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n.title)}</div>
-              <div class="meta" style="margin:2px 0 0">${n.exists ? "Documento PDF local" : "Archivo de demo / no encontrado"}</div>
+              <div class="meta" style="margin:2px 0 0">${n.exists ? L("Documento PDF local", "Local PDF document") : L("Archivo de demo / no encontrado", "Demo file / not found")}</div>
             </div>
           </div>`;
       }
       if (n.exists && n.file_uri) {
-        const label = fk === "pdf" ? "Abrir PDF ↗" : "Abrir archivo ↗";
+        const label = fk === "pdf" ? L("Abrir PDF ↗", "Open PDF ↗") : L("Abrir archivo ↗", "Open file ↗");
         html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.file_uri)}" target="_blank" rel="noopener noreferrer">${label}</a></div>`;
       }
-      html += `<p class="meta"><strong>Ruta:</strong> ${esc(n.path)}</p>`;
+      html += `<p class="meta"><strong>${L("Ruta", "Path")}:</strong> ${esc(n.path)}</p>`;
     } else {
-      html += `<p class="meta"><strong>Fuente:</strong> ${esc(n.domain)} · ${n.degree || 0} conexiones</p>`;
-      html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Abrir sitio ↗</a></div>`;
+      html += `<p class="meta"><strong>${L("Fuente", "Source")}:</strong> ${esc(n.domain)} · ${n.degree || 0} ${L("conexiones", "connections")}</p>`;
+      html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${L("Abrir sitio ↗", "Open site ↗")}</a></div>`;
       html += `<p class="meta"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.url)}</a></p>`;
     }
-    if (n.timestamp) html += `<p class="meta"><strong>Fecha:</strong> ${esc(n.timestamp.replace("T", " ").slice(0, 16))}</p>`;
+    if (n.timestamp) html += `<p class="meta"><strong>${L("Fecha", "Date")}:</strong> ${esc(n.timestamp.replace("T", " ").slice(0, 16))}</p>`;
 
     if (prev.length) {
-      html += `<div class="section-label">← Vino de (${prev.length})</div><ul class="item-list">`;
+      html += `<div class="section-label">← ${L("Vino de", "Came from")} (${prev.length})</div><ul class="item-list">`;
       for (const p of prev) {
         const link = p.kind === "page" && p.url
-          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir sitio">↗</a>` : "";
+          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${L("Abrir sitio", "Open site")}">↗</a>` : "";
         html += `<li class="item-row" data-id="${esc(p.id)}"><span class="item-label">${esc(p.label)}</span>${link}</li>`;
       }
       html += `</ul>`;
     }
     if (next.length) {
-      html += `<div class="section-label">→ Llevó a (${next.length})</div><ul class="item-list">`;
+      html += `<div class="section-label">→ ${L("Llevó a", "Led to")} (${next.length})</div><ul class="item-list">`;
       for (const p of next) {
         const link = p.kind === "page" && p.url
-          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Abrir sitio">↗</a>` : "";
+          ? `<a class="item-open" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${L("Abrir sitio", "Open site")}">↗</a>` : "";
         html += `<li class="item-row" data-id="${esc(p.id)}"><span class="item-label">${p.kind === "file" ? "⬇ " : ""}${esc(p.label)}</span>${link}</li>`;
       }
       html += `</ul>`;
@@ -1600,45 +1663,140 @@ _TEMPLATE = """<!doctype html>
     });
   }
 
+  let leftMode = "sessions";   // "sessions" | "files"
+  const DAY = 86400000;
+  function dayLabel(ts) {
+    if (!ts) return L("Sin fecha", "No date");
+    const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - d) / DAY);
+    if (diff === 0) return L("Hoy", "Today");
+    if (diff === 1) return L("Ayer", "Yesterday");
+    return d.toLocaleDateString(LANG, { weekday: "long", day: "numeric", month: "short" });
+  }
+  const hhmm = ts => ts ? new Date(ts * 1000).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" }) : "";
+  function withDayHeads(items, tsOf, rowHtml) {
+    let last = null;
+    return items.map(it => {
+      const lbl = dayLabel(tsOf(it));
+      const head = lbl !== last ? `<div class="day-head">${esc(lbl)}</div>` : "";
+      last = lbl;
+      return head + rowHtml(it);
+    }).join("");
+  }
+  function activateStory(id) {
+    activeStoryId = id;
+    viewMode = "story";
+    selectedNodeId = null;
+    agentKeep = null;
+    stopAgentPlay();
+    document.getElementById("btn-story").classList.add("active");
+    document.getElementById("btn-all").classList.remove("active");
+    renderStoryList();
+    renderCanvas();
+  }
+  function originOf(fileNode) {
+    const e = (incoming.get(fileNode.id) || [])[0];
+    const src = e && nodeById.get(e.source);
+    return src ? (src.domain || src.title || "") : "";
+  }
+
   function renderStoryList() {
     const filtered = getFilteredStories();
-    storyCountEl.textContent = activeDomainFilter ? `${filtered.length} · ${activeDomainFilter}` : `${filtered.length}`;
-    if (!filtered.length) {
-      storyListEl.innerHTML = `<p class="meta" style="padding:8px">No hay historias que coincidan.</p>`;
+    if (filtered.length && !filtered.some(s => s.id === activeStoryId)) activeStoryId = filtered[0].id;
+
+    if (leftMode === "loops") {
+      const q = searchInput.value.trim().toLowerCase();
+      const items = (data.loops || []).filter(l => !q || `${l.title} ${l.url} ${l.domain}`.toLowerCase().includes(q));
+      storyCountEl.textContent = `${items.length}`;
+      if (!items.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("Nada pendiente. Guarda tus pestañas con la extensión.", "Nothing pending. Save your tabs with the extension.")}</p>`; return; }
+      const order = ["course", "shopping", "application", "work", "reading", "video", "other"];
+      const groups = LANG === "es"
+        ? { course: "Cursos y certificaciones", shopping: "Compras", application: "Formularios y postulaciones",
+            work: "Trabajo", reading: "Para leer", video: "Para ver", other: "Otros" }
+        : { course: "Courses & certifications", shopping: "Purchases", application: "Forms & applications",
+            work: "Work", reading: "To read", video: "To watch", other: "Other" };
+      let html = "";
+      for (const k of order) {
+        const g = items.filter(l => (l.kind || "other") === k);
+        if (!g.length) continue;
+        html += `<div class="day-head">${g[0].emoji} ${esc(groups[k])}</div>` + g.map(l => {
+          const c = l.context || {};
+          const why = c.searched_for ? `🔍 «${esc(c.searched_for[0])}»` : (c.came_from ? `↩ ${esc(c.came_from)}` : "");
+          const dl = c.downloads ? ` · <b>⬇ ${c.downloads.length}</b>` : "";
+          return `
+        <div class="story-card file-row${l.due ? " loop-due" : ""}" data-loop="${esc(l.url)}">
+          <div class="story-row"><span class="story-title" title="${esc(l.url)}">${esc(l.title)}</span></div>
+          <div class="story-sub" style="margin-left:0">${esc(l.domain)} · ${L(esc(age(l.idle)) + " sin mirarla", "untouched for " + esc(l.idle))}${l.status === "parked" ? L(" · cerrada", " · closed") : ""}${dl}</div>
+          ${why ? `<div class="story-sub" style="margin-left:0">${why}</div>` : ""}
+        </div>`;
+        }).join("");
+      }
+      storyListEl.innerHTML = html;
+      storyListEl.querySelectorAll("[data-loop]").forEach(card => card.addEventListener("click", () => {
+        const url = card.getAttribute("data-loop");
+        const hits = stories.filter(s => s.nodes.some(n => n.url === url)).sort((a, b) => b.maxTs - a.maxTs);
+        if (!hits.length) { openUrl(url); return; }
+        const node = hits[0].nodes.find(n => n.url === url);
+        activateStory(hits[0].id);
+        selectNode(node.id, { focus: true });
+      }));
       return;
     }
-    if (!filtered.some(s => s.id === activeStoryId)) activeStoryId = filtered[0].id;
 
-    storyListEl.innerHTML = filtered.map(s => {
-      const active = viewMode === "story" && s.id === activeStoryId ? " active" : "";
-      const hotPill = s.maxHeat >= 4 ? `<span class="pill hot">🔥 ${s.maxHeat}</span>` : "";
-      const filePill = s.files.length ? `<span class="pill file">⬇ ${s.files.length}</span>` : "";
-      return `
-        <div class="story-card${active}" data-story="${esc(s.id)}">
-          <div class="story-title">${esc(s.title)}</div>
-          <div class="story-meta">
-            ${hotPill}${filePill}
-            <span class="pill">${s.pages.length} págs</span>
-            ${s.hidden ? `<span class="pill" title="Páginas de esta sesión no dibujadas para mantener la historia legible">+${s.hidden} ocultas</span>` : ""}
-          </div>
-          <div class="story-sources">${esc(s.sources.slice(0, 3).join(" · ") || "local")}</div>
+    if (leftMode === "files") {
+      const files = filtered.flatMap(s => s.files.map(f => ({ f, s })))
+        .sort((a, b) => (b.f.ts || 0) - (a.f.ts || 0));
+      storyCountEl.textContent = `${files.length}`;
+      if (!files.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">No hay descargas que coincidan.</p>`; return; }
+      storyListEl.innerHTML = withDayHeads(files, x => x.f.ts, ({ f, s }) => {
+        const active = f.id === selectedNodeId ? " active" : "";
+        return `
+        <div class="story-card file-row${active}" data-story="${esc(s.id)}" data-node="${esc(f.id)}">
+          <div class="story-row"><span class="story-time">${hhmm(f.ts)}</span><span class="story-title" title="${esc(f.path || f.title)}">📄 ${esc((f.path || "").split(/[\\/]/).pop() || f.title)}</span></div>
+          <div class="story-sub">${L("desde", "from")} ${esc(originOf(f) || L("origen desconocido", "unknown origin"))}</div>
         </div>`;
-    }).join("");
+      });
+    } else {
+      storyCountEl.textContent = activeDomainFilter ? `${filtered.length} · ${activeDomainFilter}` : `${filtered.length}`;
+      if (!filtered.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("No hay visitas que coincidan.", "No matching visits.")}</p>`; return; }
+      // Chronological, newest first, grouped by day.
+      const byTime = filtered.slice().sort((a, b) => (b.maxTs - a.maxTs));
+      storyListEl.innerHTML = withDayHeads(byTime, s => s.maxTs, s => {
+        const isActive = viewMode === "story" && s.id === activeStoryId;
+        const nPages = s.pages.length + (s.hidden || 0);
+        const bits = [`${nPages} ${nPages === 1 ? L("página", "page") : L("páginas", "pages")}`];
+        if (s.files.length) bits.push(`<b>⬇ ${s.files.length}</b>`);
+        if (s.sources.length) bits.push(esc(s.sources[0]));
+        const fileList = isActive && s.files.length
+          ? `<ul class="story-files">${s.files.slice(0, 5).map(f => `<li>📄 ${esc(f.title)}</li>`).join("")}${s.files.length > 5 ? `<li class="meta">+${s.files.length - 5} ${L("más", "more")}</li>` : ""}</ul>`
+          : "";
+        return `
+        <div class="story-card${isActive ? " active" : ""}" data-story="${esc(s.id)}">
+          <div class="story-row"><span class="story-time">${hhmm(s.minTs || s.maxTs)}</span><span class="story-title">${esc(s.title)}</span></div>
+          <div class="story-sub">${bits.join(" · ")}</div>
+          ${fileList}
+        </div>`;
+      });
+    }
 
     storyListEl.querySelectorAll(".story-card").forEach(card => {
       card.addEventListener("click", () => {
-        activeStoryId = card.getAttribute("data-story");
-        viewMode = "story";
-        selectedNodeId = null;
-        agentKeep = null;
-        stopAgentPlay();
-        document.getElementById("btn-story").classList.add("active");
-        document.getElementById("btn-all").classList.remove("active");
-        renderStoryList();
-        renderCanvas();
+        activateStory(card.getAttribute("data-story"));
+        const nodeId = card.getAttribute("data-node");
+        if (nodeId) selectNode(nodeId, { focus: true });
       });
     });
   }
+
+  if ((data.loops || []).length) document.getElementById("left-mode-loops").hidden = false;
+  document.querySelectorAll("#left-mode button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      leftMode = btn.getAttribute("data-mode");
+      document.querySelectorAll("#left-mode button").forEach(b => b.classList.toggle("active", b === btn));
+      renderStoryList();
+    });
+  });
 
   // Hot nodes & top domains
   const topHot = data.nodes
@@ -1651,9 +1809,9 @@ _TEMPLATE = """<!doctype html>
         <li class="item-row" data-id="${esc(n.id)}">
           <span class="item-label" title="${esc(n.title)}">${esc(n.label)}</span>
           <span class="score hot">🔥${n.heat || 0}</span>
-          <a class="item-open" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer" title="Abrir">↗</a>
+          <a class="item-open" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer" title="${L("Abrir", "Open")}">↗</a>
         </li>`).join("")
-    : `<li class="meta">Sin páginas clave aún.</li>`;
+    : `<li class="meta">${L("Sin páginas clave aún.", "No key pages yet.")}</li>`;
   hotNodesEl.querySelectorAll(".item-row[data-id]").forEach(li => {
     li.addEventListener("click", ev => {
       if (ev.target.closest("a")) return;
@@ -1667,7 +1825,7 @@ _TEMPLATE = """<!doctype html>
           <span class="item-label">${esc(d.domain)}</span>
           <span class="score">${d.bridge_score}</span>
         </li>`).join("")
-    : `<li class="meta">Sin datos aún.</li>`;
+    : `<li class="meta">${L("Sin datos aún.", "No data yet.")}</li>`;
   domainsEl.querySelectorAll(".item-row[data-domain]").forEach(li => {
     li.addEventListener("click", () => {
       const dom = li.getAttribute("data-domain");
@@ -1711,7 +1869,7 @@ _TEMPLATE = """<!doctype html>
     else if (agentKeep && agentKeep.size) fitNodes(agentKeep);
     else fitView();
   });
-  document.getElementById("zoom-fit").title = "Centrar (F) · si hay una tarjeta seleccionada, la centra";
+  document.getElementById("zoom-fit").title = L("Centrar (F) · si hay una tarjeta seleccionada, la centra", "Center (F) · centers the selected card if any");
 
   // Keyboard: F fit · J/K or ↓/↑ next/previous story · / search · Esc clear
   function stepStory(delta) {
@@ -1790,7 +1948,7 @@ _TEMPLATE = """<!doctype html>
   function stopAgentPlay() {
     if (agentTimer) { clearInterval(agentTimer); agentTimer = null; }
     const b = document.getElementById("agent-play");
-    if (b) b.textContent = "▶ Reproducir";
+    if (b) b.textContent = L("▶ Reproducir", "▶ Play");
   }
 
   function nodesForKeys(keys) {
@@ -1828,28 +1986,28 @@ _TEMPLATE = """<!doctype html>
     agentKeep = new Set(hits.filter(h => best.nodeSet.has(h.id)).map(h => h.id));
     applyHighlight();
     fitNodes(agentKeep);
-    pillTitleEl.textContent = `🤖 Paso ${i + 1}: ${trace.steps[i].tool}`;
-    pillSubEl.textContent = `${agentKeep.size} tarjetas resaltadas`;
+    pillTitleEl.textContent = `🤖 ${L("Paso", "Step")} ${i + 1}: ${trace.steps[i].tool}`;
+    pillSubEl.textContent = `${agentKeep.size} ${agentKeep.size === 1 ? L("tarjeta resaltada", "card highlighted") : L("tarjetas resaltadas", "cards highlighted")}`;
   }
 
   if (trace && trace.steps && trace.steps.length) {
     document.getElementById("tab-btn-agent").hidden = false;
     agentPanel.innerHTML = `
       <div class="agent-head">
-        <h3>${esc(trace.title || "Agente")}</h3>
-        <p class="meta" style="margin:0">${esc(trace.note || "")}</p>
+        <h3>${esc((LANG === "es" && trace.title_es) || trace.title || L("Agente", "Agent"))}</h3>
+        <p class="meta" style="margin:0">${esc((LANG === "es" && trace.note_es) || trace.note || "")}</p>
       </div>
       <div class="agent-controls">
         <button id="agent-prev" type="button">◀</button>
-        <button id="agent-play" type="button" class="primary">▶ Reproducir</button>
+        <button id="agent-play" type="button" class="primary">${L("▶ Reproducir", "▶ Play")}</button>
         <button id="agent-next" type="button">▶|</button>
       </div>
       ${trace.steps.map((st, i) => `
         <div class="agent-step" data-i="${i}">
           <span class="agent-num">${i + 1}/${trace.steps.length}</span>
-          ${st.question ? `<div class="agent-q">🧑 ${esc(st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
+          ${st.question ? `<div class="agent-q">🧑 ${esc((LANG === "es" && st.question_es) || st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
           <div class="agent-call">${esc(st.call)}</div>
-          <ul class="agent-lines">${st.lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+          <ul class="agent-lines">${((LANG === "es" && st.lines_es) || st.lines).map(l => `<li>${esc(l)}</li>`).join("")}</ul>
         </div>`).join("")}`;
     agentPanel.querySelectorAll(".agent-step").forEach(el =>
       el.addEventListener("click", () => { stopAgentPlay(); showAgentStep(Number(el.dataset.i), { scroll: false }); }));
@@ -1861,7 +2019,7 @@ _TEMPLATE = """<!doctype html>
     });
     document.getElementById("agent-play").addEventListener("click", ev => {
       if (agentTimer) { stopAgentPlay(); return; }
-      ev.currentTarget.textContent = "⏸ Pausa";
+      ev.currentTarget.textContent = L("⏸ Pausa", "⏸ Pause");
       if (agentStep >= trace.steps.length - 1) agentStep = -1;
       showAgentStep(agentStep + 1);
       agentTimer = setInterval(() => {

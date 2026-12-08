@@ -1,0 +1,131 @@
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+if (new URLSearchParams(location.search).get("full")) document.body.classList.add("full");
+document.documentElement.lang = BG_LANG;
+document.title = T.pageTitle;
+document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T[el.dataset.t]; });
+document.querySelectorAll("[data-tip]").forEach(el => { el.title = T[el.dataset.tip]; });
+
+const ORDER = ["course", "shopping", "application", "work", "reading", "video", "other"];
+const GROUP = T.groups;
+
+function say(text, isErr = false) {
+  const m = $("msg");
+  m.hidden = !text;
+  m.textContent = text || "";
+  m.classList.toggle("err", isErr);
+}
+
+function ask(cmd) {
+  return new Promise(resolve => chrome.runtime.sendMessage({ cmd }, resolve));
+}
+
+async function countTabs() {
+  const tabs = await chrome.tabs.query({});
+  const closable = tabs.filter(t => t.url && TRACKABLE.test(t.url) && !t.pinned && !t.audible);
+  $("tab-count").textContent = T.tabCount(tabs.length, closable.length);
+  return closable.length;
+}
+
+function ctxLine(c) {
+  const bits = [];
+  if (c.searched_for) bits.push(T.searched(esc(c.searched_for[0])));
+  else if (c.came_from) bits.push(T.cameFrom(esc(c.came_from)));
+  if (c.downloads) bits.push(`⬇ ${esc(c.downloads.slice(0, 2).join(", "))}`);
+  const note = c.agent_memory && c.agent_memory.notes && c.agent_memory.notes[0];
+  if (note) bits.push(`🧠 ${esc(note)}`);
+  return bits.length ? `<div class="ctx">${bits.join(" · ")}</div>` : "";
+}
+
+function loopCard(l) {
+  const state = l.status === "parked" ? T.parked : T.open;
+  const snooze = l.snoozed_until ? " · " + T.snoozedUntil(esc(l.snoozed_until.slice(0, 16).replace("T", " "))) : "";
+  return `<div class="loop${l.due ? " due" : ""}" data-id="${esc(l.id)}">
+    <a href="${esc(l.url)}" target="_blank" title="${esc(l.url)}">${esc(l.title)}</a>
+    <div class="meta">${esc(l.domain)} · ${state} · ${T.idle(esc(l.idle))}${snooze}</div>
+    ${ctxLine(l.context || {})}
+    <div class="row"><button data-act="done">${T.done}</button><button data-act="snooze">${T.tomorrow}</button></div>
+  </div>`;
+}
+
+async function loadLoops() {
+  let res;
+  try {
+    res = await bgApi("/loops");
+    $("status").textContent = T.connected;
+    $("status").className = "status ok";
+  } catch (e) {
+    $("status").textContent = T.offline;
+    $("status").className = "status off";
+    $("loops").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    $("btn-save").disabled = $("btn-park").disabled = true;
+    return;
+  }
+  const loops = res.loops || [], rems = res.reminders || [];
+  $("loop-count").textContent = loops.length + rems.length;
+  let html = rems.map(r => `<div class="loop rem" data-id="${esc(r.id)}">
+      <a href="${esc(r.about.location || "#")}" target="_blank">⏰ ${esc(r.text)}</a>
+      <div class="meta">${r.overdue ? T.overdue : T.dueAt(esc((r.due_at || "").slice(0, 16).replace("T", " ")))} · ${esc(r.about.title || "")}</div>
+      <div class="row"><button data-act="done">${T.done}</button><button data-act="snooze">${T.tomorrow}</button></div>
+    </div>`).join("");
+  for (const kind of ORDER) {
+    const group = loops.filter(l => (l.kind || "other") === kind);
+    if (!group.length) continue;
+    html += `<div class="group">${GROUP[kind]} (${group.length})</div>` + group.map(loopCard).join("");
+  }
+  $("loops").innerHTML = html || `<p class="muted">${T.empty}</p>`;
+  $("archived").hidden = !res.archived;
+  $("archived").textContent = res.archived ? T.archived(res.archived) : "";
+  $("loops").querySelectorAll("button[data-act]").forEach(b => b.addEventListener("click", async () => {
+    const id = b.closest("[data-id]").dataset.id;
+    b.disabled = true;
+    try {
+      await bgApi("/resolve", { id, action: b.dataset.act, days: 1 });
+      loadLoops();
+    } catch (e) { say(e.message, true); }
+  }));
+}
+
+$("btn-save").addEventListener("click", async () => {
+  say(T.saving);
+  const r = await ask("save");
+  if (!r || !r.ok) return say(r ? r.error : T.error, true);
+  say(T.saved(r.result.saved_count));
+  loadLoops();
+});
+
+$("btn-park").addEventListener("click", async () => {
+  $("confirm-text").innerHTML = T.confirm(await countTabs());
+  $("confirm").hidden = false;
+});
+$("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });
+$("btn-park-yes").addEventListener("click", async () => {
+  $("confirm").hidden = true;
+  say(T.closing);
+  const r = await ask("park");        // the worker opens this page full-size and closes the rest
+  if (r && !r.ok) say(r.error, true);
+});
+
+const closedN = new URLSearchParams(location.search).get("closed");
+if (closedN) say(T.closedMsg(Number(closedN) || 0));
+
+async function showReopen() {
+  const { lastClosed } = await chrome.storage.local.get("lastClosed");
+  const n = (lastClosed && lastClosed.urls || []).length;
+  const fresh = lastClosed && Date.now() - lastClosed.at < 7 * 86400e3;
+  $("btn-reopen").hidden = !(n && fresh);
+  $("btn-reopen").textContent = T.reopen(n);
+}
+$("btn-reopen").addEventListener("click", async () => {
+  const r = await ask("reopen");
+  if (r && r.ok) say(T.reopened(r.result.reopened));
+  showReopen();
+});
+$("btn-discard").addEventListener("click", async () => {
+  const r = await ask("discard");
+  if (r && r.ok) say(T.discarded(r.result.discarded)); else say(r ? r.error : T.error, true);
+});
+showReopen();
+
+countTabs();
+loadLoops();

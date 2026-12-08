@@ -49,6 +49,8 @@ from typing import Any, Iterable, Iterator, Sequence
 
 import relate  # pip install relate-db  (import name: relate)
 
+import loops
+
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
@@ -96,6 +98,9 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE CONSTRAINT note_id IF NOT EXISTS FOR (n:Note) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT tag_name IF NOT EXISTS FOR (t:Tag) REQUIRE t.name IS UNIQUE",
     "CREATE CONSTRAINT project_name IF NOT EXISTS FOR (p:Project) REQUIRE p.name IS UNIQUE",
+    "CREATE CONSTRAINT tab_url IF NOT EXISTS FOR (t:Tab) REQUIRE t.url IS UNIQUE",
+    "CREATE CONSTRAINT reminder_id IF NOT EXISTS FOR (r:Reminder) REQUIRE r.id IS UNIQUE",
+    "CREATE CONSTRAINT meta_key IF NOT EXISTS FOR (m:Meta) REQUIRE m.key IS UNIQUE",
     "CREATE INDEX page_domain IF NOT EXISTS FOR (p:Page) ON (p.domain)",
 )
 
@@ -303,6 +308,8 @@ STATS = (
     ("searches", "MATCH (s:Search) RETURN count(s) AS n"),
     ("notes", "MATCH (n:Note) RETURN count(n) AS n"),
     ("projects", "MATCH (p:Project) RETURN count(p) AS n"),
+    ("tabs", "MATCH (t:Tab) RETURN count(t) AS n"),
+    ("reminders", "MATCH (r:Reminder) RETURN count(r) AS n"),
 )
 
 #: weight of "this domain leads to a download" vs. "this domain is a mid-session stop"
@@ -462,6 +469,68 @@ def _unproject_query(kind: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Cypher: open tabs ("open loops") and reminders. Written by the browser extension (via
+# `cli.py serve`) and by the remind_me / resolve_loop tools. Never touches the history layer
+# except to MERGE a Page for a tab whose URL was not synced yet.
+# --------------------------------------------------------------------------- #
+
+UPSERT_TABS = """
+UNWIND $rows AS r
+MERGE (p:Page {url: r.url})
+ON CREATE SET p.domain = r.domain, p.title = r.title, p.last_visit = r.last_access
+MERGE (t:Tab {url: r.url})
+ON CREATE SET t.first_seen = $now, t.status = 'open'
+SET t.title = r.title, t.domain = r.domain, t.kind = r.kind, t.pinned = r.pinned, t.last_seen = $now,
+    t.last_access = CASE WHEN r.last_access > coalesce(t.last_access, 0) THEN r.last_access ELSE t.last_access END
+WITH t, p, r
+SET t.status = CASE
+        WHEN t.status = 'done' AND r.last_access <= coalesce(t.done_at, 0) THEN 'done'
+        WHEN t.status = 'archived' AND r.last_access <= coalesce(t.archived_at, 0) THEN 'archived'
+        WHEN r.close THEN 'parked' ELSE 'open' END,
+    t.parked_at = CASE WHEN r.close THEN $now ELSE t.parked_at END
+MERGE (t)-[:SHOWS]->(p)
+RETURN t.url AS url
+"""
+# Tabs that were open in the previous snapshot but not in this one: the user closed them by hand.
+MARK_TABS_GONE = """
+MATCH (t:Tab {status: 'open'}) WHERE NOT t.url IN $urls
+SET t.status = 'gone', t.gone_at = $now
+RETURN count(t) AS n
+"""
+LIST_TABS = """
+MATCH (t:Tab) WHERE t.status IN $statuses
+RETURN t.url AS url, t.title AS title, t.domain AS domain, t.kind AS kind, t.status AS status,
+       t.first_seen AS first_seen, t.last_access AS last_access, t.parked_at AS parked_at,
+       t.snooze_until AS snooze_until, t.last_nudged AS last_nudged, t.done_at AS done_at
+"""
+TAB_DONE = "MATCH (t:Tab {url: $url}) SET t.status = 'done', t.done_at = $now RETURN t.url AS url"
+TAB_SNOOZE = "MATCH (t:Tab {url: $url}) SET t.snooze_until = $until RETURN t.url AS url"
+TABS_NUDGED = "UNWIND $urls AS u MATCH (t:Tab {url: u}) SET t.last_nudged = $now"
+TABS_NUDGED_SINCE = "MATCH (t:Tab) WHERE t.last_nudged >= $since RETURN count(t) AS n"
+ARCHIVE_TABS = "UNWIND $urls AS u MATCH (t:Tab {url: u}) SET t.status = 'archived', t.archived_at = $now"
+GET_META = "MATCH (m:Meta {key: $key}) RETURN m.value AS value"
+SET_META = "MERGE (m:Meta {key: $key}) SET m.value = $value"
+
+
+def _create_reminder_query(kind: str) -> str:
+    return (f"MATCH (x:{kind} {{{_KEY[kind]}: $key}}) "
+            "CREATE (r:Reminder {id: $id, text: $text, due_at: $due, created_at: $now, status: 'pending'})"
+            "-[:ABOUT]->(x) RETURN r.id AS id")
+
+
+LIST_REMINDERS = """
+MATCH (r:Reminder) WHERE r.status IN $statuses
+OPTIONAL MATCH (r)-[:ABOUT]->(x)
+RETURN r.id AS id, r.text AS text, r.due_at AS due_at, r.status AS status, r.created_at AS created_at,
+       labels(x)[0] AS kind, coalesce(x.url, x.uid) AS key, coalesce(x.filename, x.title) AS title,
+       coalesce(x.url, x.path) AS location
+ORDER BY due_at
+"""
+REMINDER_DONE = "MATCH (r:Reminder {id: $id}) SET r.status = 'done', r.done_at = $now RETURN r.id AS id"
+REMINDER_SNOOZE = "MATCH (r:Reminder {id: $id}) SET r.due_at = $until, r.status = 'pending' RETURN r.id AS id"
+REMINDERS_NUDGED = "UNWIND $ids AS i MATCH (r:Reminder {id: i}) SET r.status = 'sent', r.sent_at = $now"
+
+# --------------------------------------------------------------------------- #
 # Read-only Cypher for agents
 # --------------------------------------------------------------------------- #
 
@@ -531,6 +600,42 @@ def parse_when(value: str | None, *, now: float | None = None) -> int | None:
         ) from exc
     if dt.tzinfo is None:
         dt = dt.astimezone()   # naive -> local time
+    return int(dt.timestamp())
+
+
+_IN = re.compile(r"^\s*(?:in|en|\+)?\s*(\d+)\s*(m|min|h|d|w)\s*$", re.IGNORECASE)
+
+
+def parse_due(value: str | None, *, now: float | None = None) -> int:
+    """
+    When a reminder should fire -> Unix seconds (future).
+    Accepts ISO-8601, 'tomorrow'/'mañana' (9:00), 'tonight'/'esta noche' (20:00),
+    'next week'/'próxima semana' (+7 days, 9:00), or a relative amount: 'in 2h', 'en 3d', '+30m', '1w'.
+    """
+    now = time.time() if now is None else now
+    v = " ".join(str(value or "").strip().lower().split())
+    if not v:
+        raise ValueError("Say when: e.g. 'tomorrow', 'in 2h', '2026-12-10T09:00'.")
+    base = datetime.fromtimestamp(now)
+    nine = base.replace(hour=9, minute=0, second=0, microsecond=0)
+    if v in ("tomorrow", "mañana", "manana"):
+        return int((nine + timedelta(days=1)).timestamp())
+    if v in ("tonight", "esta noche", "hoy en la noche"):
+        t = base.replace(hour=20, minute=0, second=0, microsecond=0)
+        return int(t.timestamp() if t.timestamp() > now else now + 3600)
+    if v in ("next week", "próxima semana", "proxima semana", "la otra semana"):
+        return int((nine + timedelta(days=7)).timestamp())
+    m = _IN.match(v)
+    if m:
+        unit = {"m": 60, "min": 60, "h": 3600, "d": 86_400, "w": 604_800}[m.group(2)]
+        return int(now + int(m.group(1)) * unit)
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"Cannot read due time {value!r}. Use 'tomorrow', 'in 2h', 'en 3d', "
+                         "'next week' or ISO-8601 like 2026-12-10T09:00.") from exc
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
     return int(dt.timestamp())
 
 
@@ -613,6 +718,16 @@ def _breadcrumb(trail: dict, *, mark: int | None = None, tail: str = "") -> str:
 # --------------------------------------------------------------------------- #
 # The Relate wrapper
 # --------------------------------------------------------------------------- #
+
+def _secs(v: Any) -> int:
+    """Browser timestamps come in ms (tab.lastAccessed); store seconds."""
+    try:
+        x = float(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    x = x / 1000 if x > 1e11 else x
+    return int(x) if x > 1e9 else 0        # anything before 2001 is not a real timestamp
+
 
 class Graph:
     """Thin, typed facade over one Relate connection."""
@@ -908,6 +1023,7 @@ class Graph:
             "sessions_total": len(sessions),
             "sessions_shown": stories_kept,
             "top_domains": self.top_connected_domains(limit=10)["domains"],
+            "loops": self.open_loops(limit=60)["loops"],
             "nodes": nodes_out,
             "edges": edges_out,
         }
@@ -1179,6 +1295,8 @@ class Graph:
                 "(:Note)-[:ABOUT]->(:Page|:File)",
                 "(:Page|:File)-[:TAGGED]->(:Tag)",
                 "(:Project)-[:INCLUDES {added_at}]->(:Page|:File)",
+                "(:Tab {status: open|parked|done|gone, kind})-[:SHOWS]->(:Page)",
+                "(:Reminder {text, due_at, status})-[:ABOUT]->(:Page|:File)",
             ],
             "conventions": [
                 "Timestamps are integer Unix seconds (UTC). 30 min = 1800.",
@@ -1311,6 +1429,191 @@ class Graph:
                 n = self.run(FORGET_PROJECT, {"project": project})
                 return {"deleted_projects": int(n[0]["n"]) if n else 0}
         return {"error": "Give note_id, tag, project, or target plus tag/project."}
+
+
+    # -- open loops (tabs) and reminders --------------------------------- #
+    def save_tabs(self, tabs: Sequence[dict], close: bool = False, now: float | None = None) -> dict:
+        """Store a snapshot of the browser's open tabs. With close=True they are marked 'parked'
+        (saved, about to be closed). Returns the URLs that were saved, so the caller only closes those."""
+        now = int(time.time() if now is None else now)
+        rows, skipped, seen = [], 0, set()
+        for t in tabs:
+            raw = str(t.get("url") or "")
+            url = loops.normalize_url(raw)
+            if not loops.is_trackable(url) or url in seen:
+                skipped += 1
+                continue
+            seen.add(url)
+            title = _clip(str(t.get("title") or ""), 200) or url
+            rows.append({"url": url, "title": title, "domain": loops.domain_of(url),
+                         "kind": loops.classify(url, title), "pinned": bool(t.get("pinned")),
+                         "last_access": _secs(t.get("lastAccessed") or t.get("last_access")) or now,
+                         # Only tabs the extension will really close become 'parked': not pinned or audible ones,
+                         # and not ones whose URL had a secret redacted (they couldn't be reopened from the graph).
+                         "close": bool(close) and not t.get("pinned") and not t.get("audible")
+                                  and url == raw.split("#", 1)[0]})
+        with self.transaction():
+            saved = [r["url"] for r in self.run(UPSERT_TABS, {"rows": rows, "now": now, "close": bool(close)})] if rows else []
+            gone = self.run(MARK_TABS_GONE, {"urls": [r["url"] for r in rows], "now": now})
+            self._archive_stale(now)
+        return {"saved": saved, "saved_count": len(saved), "skipped": skipped, "closed_by_hand": int(gone[0]["n"]) if gone else 0,
+                "parked": bool(close)}
+
+
+    def _loop_context(self, urls: Sequence[str]) -> dict[str, dict]:
+        """For each tab URL: the search that led to it (same session), files downloaded from it, notes."""
+        ctx: dict[str, dict] = {u: {} for u in urls}
+        for u in urls:
+            rows = self.run(TRAILS_BEFORE_PAGE, {"url": u, "gap": SESSION_GAP_SECONDS, "limit": 1})
+            trail_urls = rows[0]["urls"] if rows else []
+            terms = self._search_terms_for([*trail_urls, u])
+            found = [t for x in [*trail_urls, u] for t in terms.get(x, [])]
+            if found:
+                ctx[u]["searched_for"] = list(dict.fromkeys(found))
+            if trail_urls:
+                ctx[u]["came_from"] = _clip(rows[0]["titles"][0] or trail_urls[0], 80)
+            files = self.run(FILES_FROM_PAGE, {"url": u, "limit": 5})
+            if files:
+                ctx[u]["downloads"] = [f["filename"] for f in files][:5]
+        for u, ann in self.annotations_for(urls, "Page").items():
+            ctx[u]["agent_memory"] = ann
+        return ctx
+
+
+    def _archive_stale(self, now: float) -> int:
+        """Reading / video / other loops nobody looked at for 30 days stop being loops."""
+        stale = [t["url"] for t in self.run(LIST_TABS, {"statuses": ["open", "parked"]})
+                 if loops.is_archivable(t, now)]
+        if stale:
+            self.run(ARCHIVE_TABS, {"urls": stale, "now": int(now)})
+        return len(stale)
+
+    def open_loops(self, kind: str = "", include_done: bool = False, limit: int = 30,
+                   now: float | None = None, lang: str = "en") -> dict:
+        """Pending tabs ranked by importance and staleness, with graph context, plus pending reminders."""
+        now = time.time() if now is None else now
+        lang = loops.lang_of(lang)
+        statuses = ["open", "parked"] + (["done", "archived"] if include_done else [])
+        tabs = self.run(LIST_TABS, {"statuses": statuses})
+        archived = 0
+        if not include_done:      # read-only callers can't archive, so filter here too
+            archived = sum(1 for t in tabs if loops.is_archivable(t, now))
+            tabs = [t for t in tabs if not loops.is_archivable(t, now)]
+        if kind:
+            tabs = [t for t in tabs if t["kind"] == kind]
+        tabs.sort(key=lambda t: (t["status"] in ("done", "archived"), -loops.priority(t), loops.idle_since(t)))
+        tabs = tabs[:limit]
+        ctx = self._loop_context([t["url"] for t in tabs])
+        out = []
+        for t in tabs:
+            t["context"] = ctx.get(t["url"], {})
+            _, emoji, prio, _ = loops.KINDS.get(t["kind"] or "other", loops.KINDS["other"])
+            out.append({
+                "id": f"tab:{t['url']}", "url": t["url"], "title": t["title"], "domain": t["domain"],
+                "kind": t["kind"], "kind_label": loops.kind_label(t["kind"] or "other", lang), "emoji": emoji,
+                "priority": prio, "status": t["status"],
+                "idle": loops.human_age(now - loops.idle_since(t), lang), "last_looked_at": iso(loops.idle_since(t)),
+                "parked_at": iso(t["parked_at"]),
+                "snoozed_until": iso(t["snooze_until"]) if (t["snooze_until"] or 0) > now else None,
+                "due": loops.is_due(t, now), "nudge": loops.nudge_text(t, now, lang), "context": t["context"],
+            })
+        reminders = [
+            {"id": f"rem:{r['id']}", "text": r["text"], "due_at": iso(r["due_at"]), "overdue": (r["due_at"] or 0) <= now,
+             "status": r["status"], "about": {"kind": r["kind"], "title": r["title"], "location": r["location"]}}
+            for r in self.run(LIST_REMINDERS, {"statuses": ["pending", "sent"] + (["done"] if include_done else [])})
+        ]
+        counts: dict[str, int] = {}
+        for x in out:
+            counts[x["kind"]] = counts.get(x["kind"], 0) + 1
+        return {"loops": out, "by_kind": counts, "reminders": reminders, "archived": archived,
+                "note": "Tabs come from the browser extension (Save / Save & close). 'parked' = saved and closed. "
+                        "Reading/video/other loops untouched for 30 days are archived (include_done=true shows them)."}
+
+    def remind(self, target: str, text: str, when: str, now: float | None = None) -> dict:
+        text = " ".join((text or "").split())
+        if not text:
+            return {"error": "Give the reminder text (what to tell the user)."}
+        due = parse_due(when, now=now)
+        res = self._resolve_target(target)
+        if "error" in res:
+            return res
+        node, rid = res["ok"], str(uuid.uuid4())
+        self.run(_create_reminder_query(node["kind"]), {"key": node["key"], "id": rid, "text": text, "due": due,
+                                                        "now": int(time.time() if now is None else now)})
+        return {"saved": {"id": f"rem:{rid}", "text": text, "due_at": iso(due), "about": node}}
+
+
+    def resolve_loop(self, loop_id: str, action: str = "done", days: float = 1,
+                      now: float | None = None) -> dict:
+        now = int(time.time() if now is None else now)
+        action = (action or "done").lower()
+        if action not in ("done", "snooze"):
+            return {"error": "action must be 'done' or 'snooze'."}
+        until = int(now + max(0.01, float(days)) * loops.DAY)
+        if loop_id.startswith("tab:"):
+            q, params = (TAB_DONE, {"url": loop_id[4:], "now": now}) if action == "done" else \
+                        (TAB_SNOOZE, {"url": loop_id[4:], "until": until})
+        elif loop_id.startswith("rem:"):
+            q, params = (REMINDER_DONE, {"id": loop_id[4:], "now": now}) if action == "done" else \
+                        (REMINDER_SNOOZE, {"id": loop_id[4:], "until": until})
+        else:
+            return {"error": "loop_id must start with 'tab:' or 'rem:' (ids come from list_open_loops)."}
+        if not self.run(q, params):
+            return {"error": f"No loop with id {loop_id!r}."}
+        return {"ok": True, "id": loop_id, "action": action, **({"until": iso(until)} if action == "snooze" else {})}
+
+
+    def due_nudges(self, now: float | None = None, mark: bool = True, max_items: int = 3,
+                   lang: str = "en") -> list[dict]:
+        """
+        What to notify right now. Reminders the user asked for always go out. Rule-based tab nudges are capped
+        at loops.DAILY_TAB_NUDGES per day; past that, a single daily digest ("12 things pending") instead.
+        Marks what it returns as sent, so nothing repeats on the next poll.
+        """
+        now = int(time.time() if now is None else now)
+        lang = loops.lang_of(lang)
+        if mark:
+            self._archive_stale(now)
+        out: list[dict] = []
+        for r in self.run(LIST_REMINDERS, {"statuses": ["pending"]}):
+            if (r["due_at"] or 0) <= now:
+                out.append({"id": f"rem:{r['id']}", "title": loops.msg("reminder_title", lang), "message": r["text"],
+                            "url": r["location"] if (r["location"] or "").startswith("http") else None})
+        reminded = {x["url"] for x in out if x["url"]}
+        due = [t for t in self.run(LIST_TABS, {"statuses": ["open", "parked"]})
+               if loops.is_due(t, now) and t["url"] not in reminded]
+        due.sort(key=lambda t: (-loops.priority(t), loops.idle_since(t)))
+
+        midnight = int(datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        sent_today = self.run(TABS_NUDGED_SINCE, {"since": midnight})[0]["n"]
+        room = max(0, min(max_items - len(out), loops.DAILY_TAB_NUDGES - sent_today))
+        tabs, rest = due[:room], due[room:]
+        ctx = self._loop_context([t["url"] for t in tabs])
+        for t in tabs:
+            t["context"] = ctx.get(t["url"], {})
+            emoji = loops.KINDS.get(t["kind"] or "other", loops.KINDS["other"])[1]
+            out.append({"id": f"tab:{t['url']}", "title": loops.msg("tab_title", lang, emoji=emoji),
+                        "message": loops.nudge_text(t, now, lang), "url": t["url"]})
+
+        today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        digest_day = (self.run(GET_META, {"key": "digest_day"}) or [{"value": None}])[0]["value"]
+        send_digest = bool(rest) and not tabs and digest_day != today and len(out) < max_items
+        if send_digest:
+            out.append({"id": f"digest:{today}", "title": loops.msg("digest_title", lang, n=len(due)),
+                        "message": loops.msg("digest", lang, summary=loops.digest_summary([t["kind"] for t in due], lang)),
+                        "url": None})
+        out = out[:max_items]
+        if mark and out:
+            with self.transaction():
+                rids = [x["id"][4:] for x in out if x["id"].startswith("rem:")]
+                urls = [x["id"][4:] for x in out if x["id"].startswith("tab:")]
+                if rids:
+                    self.run(REMINDERS_NUDGED, {"ids": rids, "now": now})
+                if urls:
+                    self.run(TABS_NUDGED, {"urls": urls, "now": now})
+                if send_digest:
+                    self.run(SET_META, {"key": "digest_day", "value": today})
+        return out
 
 
 # --------------------------------------------------------------------------- #

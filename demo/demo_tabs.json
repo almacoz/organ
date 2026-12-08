@@ -1,0 +1,13 @@
+{
+  "_comment": "Fake open tabs for the demo: what the browser extension would send on 'Guardar y cerrar todo'. idle_days = how long ago the tab was last looked at.",
+  "tabs": [
+    {"url": "https://graphacademy.neo4j.com/courses/neo4j-certification/module-3", "title": "Neo4j Certified Professional – Módulo 3 | GraphAcademy", "idle_days": 2},
+    {"url": "https://www.mercadolibre.com.co/carrito", "title": "Carrito de compras | Mercado Libre", "idle_days": 3},
+    {"url": "https://devpost.com/software/browsergraph/submit", "title": "Submit your project – Relate Hackathon | Devpost", "idle_days": 1.2},
+    {"url": "https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked", "title": "Python SQLite: database is locked - Stack Overflow", "idle_days": 2.5},
+    {"url": "https://relatedb.ai/docs/cypher", "title": "Cypher support - Relate docs", "idle_days": 1},
+    {"url": "https://arxiv.org/abs/2603.00123", "title": "[2603.00123] Hierarchical graphs for vector search", "idle_days": 6},
+    {"url": "https://www.youtube.com/watch?v=gr4ph-db", "title": "Graph databases in 10 minutes - YouTube", "idle_days": 4},
+    {"url": "https://example.org/random-article", "title": "Some article I opened", "idle_days": 0.1}
+  ]
+}

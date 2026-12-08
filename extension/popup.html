@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Organ</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="" width="20" height="20">
+    <strong>Organ</strong>
+    <span id="status" class="status">…</span>
+  </header>
+
+  <section class="actions">
+    <p id="tab-count" class="muted" data-t="counting"></p>
+    <div class="row">
+      <button id="btn-save" type="button" data-t="save" data-tip="saveTip"></button>
+      <button id="btn-park" type="button" class="primary" data-t="park" data-tip="parkTip"></button>
+    </div>
+    <p id="confirm" class="confirm" hidden>
+      <span id="confirm-text"></span>
+      <span class="row"><button id="btn-park-yes" type="button" class="primary" data-t="yesClose"></button>
+      <button id="btn-park-no" type="button" data-t="cancel"></button></span>
+    </p>
+    <div class="row">
+      <button id="btn-reopen" type="button" hidden></button>
+      <button id="btn-discard" type="button" data-t="discard" data-tip="discardTip"></button>
+    </div>
+    <p id="msg" class="msg" hidden></p>
+  </section>
+
+  <section>
+    <h2><span data-t="pending"></span> <span id="loop-count" class="pill">0</span></h2>
+    <div id="loops"><p class="muted" data-t="loading"></p></div>
+    <p id="archived" class="muted small" hidden></p>
+  </section>
+
+  <footer class="muted" data-t="footer"></footer>
+  <script src="i18n.js"></script>
+  <script src="api.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

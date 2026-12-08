@@ -252,14 +252,16 @@ def test_export_keeps_navigation_when_downloads_dominate(demo):
 
 
 def test_demo_script_runs_and_highlights(writable):
-    from agent_trace import DEMO_SCRIPT, run_demo_script
+    from agent_trace import DEMO_SCRIPT, run_demo_script, seed_demo_tabs
+    seed_demo_tabs(open_graph, writable)
     trace = run_demo_script(open_graph, writable)
     assert len(trace["steps"]) == len(DEMO_SCRIPT)
     assert not [s for s in trace["steps"] if s["lines"][0].startswith("⚠")]
     with_keys = [s for s in trace["steps"] if s["highlight"]]
     assert len(with_keys) >= 7
-    # the note saved in step 3 comes back in step 4 ("new conversation")
-    assert any("WAL" in line for line in trace["steps"][3]["lines"])
+    # the note saved by annotate comes back in the next step ("new conversation")
+    i = next(k for k, s in enumerate(trace["steps"]) if s["tool"] == "annotate")
+    assert any("WAL" in line for line in trace["steps"][i + 1]["lines"])
 
 
 def test_recorded_trace_roundtrip(tmp_path):
@@ -279,3 +281,145 @@ def test_viewer_embeds_agent_tab(demo, tmp_path):
     out = write_viewer(data, tmp_path / "v.html", agent_trace={"title": "t", "note": "n", "steps": []})
     html = out.read_text(encoding="utf-8")
     assert '"agent_trace"' in html and 'id="tab-btn-agent"' in html
+
+
+# ---------------------------------------------------------- open loops ----
+
+import time  # noqa: E402
+
+import loops  # noqa: E402
+from db import parse_due  # noqa: E402
+
+SO = "https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked"
+
+
+def _tab(url, title, idle_days, now):
+    return {"url": url, "title": title, "lastAccessed": (now - idle_days * 86400) * 1000}
+
+
+def test_classify_kinds():
+    assert loops.classify("https://www.mercadolibre.com.co/carrito") == "shopping"
+    assert loops.classify("https://graphacademy.neo4j.com/courses/x") == "course"
+    assert loops.classify("https://example.com/x", "Curso de Python – Módulo 2") == "course"
+    assert loops.classify("https://docs.google.com/forms/d/abc/viewform") == "application"
+    assert loops.classify("https://www.youtube.com/watch?v=1") == "video"
+    assert loops.classify(SO) == "work"
+    assert loops.classify("https://example.org/") == "other"
+    assert not loops.is_trackable("chrome://newtab/")
+
+
+def test_save_tabs_park_gone_and_context(writable):
+    now = time.time()
+    with open_graph(writable) as g:
+        r = g.save_tabs([_tab(SO, "SO", 2, now), _tab("https://example.org/a#frag", "A", 0, now),
+                         {"url": "chrome://settings", "title": "x"}])
+        assert r["saved_count"] == 2 and r["skipped"] == 1
+        assert "https://example.org/a" in r["saved"]          # fragment dropped
+        # second snapshot without example.org: closed by hand -> 'gone', no longer a loop
+        r2 = g.save_tabs([_tab(SO, "SO", 2, now)], close=True)
+        assert r2["closed_by_hand"] == 1
+        res = g.open_loops(now=now)
+    urls = {l["url"]: l for l in res["loops"]}
+    assert set(urls) == {SO}
+    so = urls[SO]
+    assert so["status"] == "parked" and so["kind"] == "work" and so["due"]
+    assert so["context"]["searched_for"] == ["sqlite database is locked python"]   # graph context
+    assert "sqlite database is locked python" in so["nudge"]
+
+
+def test_reminders_nudges_and_resolve(writable):
+    now = time.time()
+    with open_graph(writable) as g:
+        g.save_tabs([_tab("https://www.mercadolibre.com.co/carrito", "Carrito", 3, now)])
+        saved = g.remind(SO, "Revisa lo de WAL", "in 1h", now=now)
+        assert saved["saved"]["id"].startswith("rem:")
+        assert g.due_nudges(now=now) and all(n["id"].startswith("tab:") for n in g.due_nudges(now=now, mark=False))
+        later = now + 2 * 3600
+        nudges = g.due_nudges(now=later)
+        assert nudges[0]["id"].startswith("rem:") and nudges[0]["url"] == SO
+        assert g.due_nudges(now=later + 60) == []             # nothing twice in a row
+        assert g.resolve_loop("tab:https://www.mercadolibre.com.co/carrito", "done")["ok"]
+        assert g.resolve_loop(nudges[0]["id"], "snooze", 0.5)["ok"]
+        assert "error" in g.resolve_loop("nope", "done")
+        res = g.open_loops(now=later)
+    assert res["loops"] == [] and res["reminders"][0]["status"] == "pending"
+
+
+def test_parse_due():
+    base = time.mktime((2026, 12, 8, 13, 0, 0, 0, 0, -1))
+    assert parse_due("in 2h", now=base) == int(base + 7200)
+    assert parse_due("en 3d", now=base) == int(base + 3 * 86400)
+    tomorrow = time.localtime(parse_due("mañana", now=base))
+    assert (tomorrow.tm_mday, tomorrow.tm_hour) == (9, 9)
+    with pytest.raises(ValueError):
+        parse_due("someday", now=base)
+
+
+def test_bridge_rejects_web_pages(writable):
+    import http.client
+    import threading
+    from http.server import HTTPServer
+
+    import server
+    server._State.db = str(writable)
+    httpd = HTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def call(method, path, headers=None, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        return r.status, r.read()
+    try:
+        assert call("GET", "/loops")[0] == 403                                      # no header
+        assert call("GET", "/loops", {"X-BrowserGraph": "1", "Origin": "https://evil.example"})[0] == 403
+        assert call("OPTIONS", "/tabs", {"Origin": "https://evil.example"})[0] == 403  # no CORS preflight
+        ok = {"X-BrowserGraph": "1", "Origin": "chrome-extension://abc", "Content-Type": "application/json"}
+        status, body = call("POST", "/tabs", ok, b'{"tabs": [{"url": "https://www.udemy.com/course/x", "title": "x"}]}')
+        assert status == 200 and b'"saved_count": 1' in body
+        assert call("GET", "/loops", ok)[0] == 200
+    finally:
+        httpd.shutdown()
+
+
+def test_secret_url_params_are_redacted(writable):
+    from privacy import redact_url
+    assert redact_url("https://a.com/cb?code=abc&next=/home") == "https://a.com/cb?code=REDACTED&next=%2Fhome"
+    assert redact_url("https://b.s3.amazonaws.com/f.pdf?X-Amz-Signature=x") == "https://b.s3.amazonaws.com/f.pdf?X-Amz-Signature=REDACTED"
+    assert redact_url("https://www.google.com/search?q=hello") == "https://www.google.com/search?q=hello"
+    assert redact_url("https://a.com/#access_token=t") == "https://a.com/"
+    with open_graph(writable) as g:
+        r = g.save_tabs([{"url": "https://app.example.com/reset?token=s3cr3t", "title": "Reset password"}])
+        assert r["saved"] == ["https://app.example.com/reset?token=REDACTED"]
+        assert not g.run_read_only("MATCH (p:Page) WHERE p.url CONTAINS 's3cr3t' RETURN p.url")["rows"]
+        # with close=True a redacted tab stays 'open': the extension can't reopen it, so it doesn't close it
+        g.save_tabs([{"url": "https://app.example.com/reset?token=s3cr3t", "title": "Reset password"},
+                      {"url": "https://example.org/a", "title": "A"}], close=True)
+        st = {l["url"]: l["status"] for l in g.open_loops(include_done=True)["loops"]}
+        assert st["https://app.example.com/reset?token=REDACTED"] == "open" and st["https://example.org/a"] == "parked"
+
+
+def test_nudge_cap_digest_and_archive(writable):
+    import loops
+    now = time.time()
+    day = 86400
+    tabs = [{"url": f"https://graphacademy.neo4j.com/courses/c{i}/", "title": f"Course {i}",
+             "lastAccessed": (now - 5 * day) * 1000} for i in range(6)]
+    tabs.append({"url": "https://blog.example.com/post-old", "title": "Old post", "lastAccessed": (now - 40 * day) * 1000})
+    with open_graph(writable) as g:
+        g.save_tabs(tabs, now=now)
+        first = g.due_nudges(now=now, lang="es-CO")
+        assert len(first) == 3 and all(n["title"].endswith("Pendiente") for n in first)
+        # daily cap reached: the next poll yields one digest, then nothing for the rest of the day
+        second = g.due_nudges(now=now + 1800)
+        assert [n["id"].split(":")[0] for n in second] == ["digest"] and "pending" in second[0]["title"]
+        assert g.due_nudges(now=now + 3600) == []
+        # a reminder the user asked for is never capped
+        g.remind("https://graphacademy.neo4j.com/courses/c0/", "finish module 3", "in 1h", now=now)
+        assert [n["id"][:4] for n in g.due_nudges(now=now + 2 * 3600)] == ["rem:"]
+        # the 40-day-old reading tab was archived, not nudged
+        loops_now = g.open_loops(now=now)
+        assert loops_now["archived"] == 0 and all("post-old" not in x["url"] for x in loops_now["loops"])
+        assert any(x["status"] == "archived" for x in g.open_loops(include_done=True, now=now)["loops"])
+    assert loops.lang_of("es_419") == "es" and loops.lang_of("fr") == "en"

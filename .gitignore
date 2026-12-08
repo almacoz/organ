@@ -7,7 +7,11 @@ __pycache__/
 !demo/demo.rl
 .browsergraph/
 demo/demo_History
-# Exports of your REAL history - never commit these
+# Exports of your REAL history & recorded agent traces - never commit these
 browsergraph.html
+organ.html
+*.jsonl
 *.zip
 .DS_Store
+# Local screenshots / scratch from assistants
+Claude outputs/
