@@ -1547,7 +1547,10 @@ class Graph:
             saved = [r["url"] for r in self.run(UPSERT_TABS, {"rows": rows, "now": now, "close": bool(close)})] if rows else []
             gone = self.run(MARK_TABS_GONE, {"urls": [r["url"] for r in rows], "now": now})
             self._archive_stale(now)
-        return {"saved": saved, "saved_count": len(saved), "skipped": skipped, "closed_by_hand": int(gone[0]["n"]) if gone else 0,
+        closable = {r["url"] for r in rows if r["close"]}
+        saved = [u for u in saved if u in closable] if close else saved     # the caller closes exactly these
+        return {"saved": saved, "saved_count": len(rows) if close else len(saved), "parked_count": len(closable),
+                "skipped": skipped, "closed_by_hand": int(gone[0]["n"]) if gone else 0,
                 "parked": bool(close)}
 
 

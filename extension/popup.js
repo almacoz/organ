@@ -20,6 +20,7 @@ function ask(cmd, extra = {}) {
   return new Promise(resolve => chrome.runtime.sendMessage({ cmd, ...extra }, resolve));
 }
 
+let lastCount = { closable: 0, pinned: 0 };
 async function countTabs() {
   const tabs = await chrome.tabs.query({});
   const closable = tabs.filter(t => t.url && TRACKABLE.test(t.url) && !t.pinned && !t.audible);
@@ -29,6 +30,7 @@ async function countTabs() {
   const audible = tabs.filter(t => !t.pinned && t.audible && t.url && TRACKABLE.test(t.url)).length;
   const why = [pinned && T.whyPinned(pinned), internal && T.whyInternal(internal), audible && T.whyAudible(audible)].filter(Boolean);
   $("tab-count").textContent = T.tabCount(tabs.length, closable.length, why);
+  lastCount = { closable: closable.length, pinned };
   return closable.length;
 }
 
@@ -139,7 +141,14 @@ $("btn-save").addEventListener("click", async () => {
 });
 
 $("btn-park").addEventListener("click", async () => {
-  $("confirm-text").innerHTML = T.confirm(await countTabs());
+  const n = await countTabs();
+  if (!n) {                     // e.g. every tab is pinned: say so instead of "saving and closing…" forever
+    const r = await ask("save");
+    say(T.nothingToClose(lastCount.pinned, r && r.ok ? r.result.saved_count : 0));
+    refresh();
+    return;
+  }
+  $("confirm-text").innerHTML = T.confirm(n);
   $("confirm").hidden = false;
 });
 $("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });

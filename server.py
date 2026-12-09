@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("tabs must be a list")
                 with open_graph(_State.db) as g:
                     res = g.save_tabs(tabs, close=bool(body.get("close")))
-                _State.log(f"tabs: saved {res['saved_count']}{' (parked)' if res['parked'] else ''}")
+                _State.log(f"tabs: saved {res['saved_count']}" + (f", {res.get('parked_count', 0)} to close" if res["parked"] else ""))
                 return self._send(200, res)
             if (method, path) == ("GET", "/loops"):
                 with open_graph(_State.db) as g:
