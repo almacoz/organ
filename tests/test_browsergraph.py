@@ -144,7 +144,7 @@ def test_find_searches_reaches_download(demo):
 def test_timeline_groups_sessions(demo):
     with open_graph(demo, read_only=True) as g:
         res = g.timeline("7d", "now")
-    assert res["sessions_found"] == 6
+    assert res["sessions_found"] == 8
     terms = [t for s in res["sessions"] for t in s["searched_for"]]
     assert "relate cypher shortestpath" in terms
     files = [d["filename"] for s in res["sessions"] for d in s["downloads"]]
@@ -237,8 +237,8 @@ def test_export_stories_are_sessions(demo):
         d = g.export_graph()
     story_of = {n["id"]: n["story"] for n in d["nodes"]}
     assert all(story_of[e["source"]] == story_of[e["target"]] for e in d["edges"])
-    # 7 recent sessions + the 40-day-old visit of the same Relate pages, kept apart
-    assert d["sessions_shown"] == 8 == len(set(story_of.values()))
+    # 9 recent sessions + the 40-day-old visit of the same Relate pages, kept apart
+    assert d["sessions_shown"] == 10 == len(set(story_of.values()))
     assert any(n["title"].startswith('🔍 "') for n in d["nodes"])
 
 
@@ -542,6 +542,7 @@ def test_ollama_agent_tool_loop(writable, tmp_path):
         "what_was_i_doing": {"start": "7d", "end": "now"},
         "find_connection": {"a": "invoice-8841.pdf", "b": "mail"},
         "list_open_loops": {},
+        "group_open_loops": {},
         "get_top_connected_domains": {},
         "annotate": {"target": "invoice-8841.pdf", "note": "checked"},
         "recall": {"query": "checked"},
@@ -693,3 +694,42 @@ def test_number_replies_from_a_real_session(writable):
         ann = g.annotations_for(urls)
     assert "done" not in ann.get(urls[2], {}).get("tags", [])
     assert "done" in ann[urls[0]]["tags"] and "done" in ann[urls[1]]["tags"]
+
+
+def test_threads_group_pending_tabs_by_graph_paths(writable):
+    """Seven pending tabs are two threads + loose ends: only a path query over the graph can see it."""
+    now = time.time()
+    urls = {
+        "https://devpost.com/software/browsergraph/submit": "Submit your project – Relate Hackathon | Devpost",
+        "https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked": "Python SQLite: database is locked",
+        "https://relatedb.ai/docs/cypher": "Cypher support - Relate docs",
+        "https://graphacademy.neo4j.com/courses/neo4j-certification/module-3": "Neo4j Certified Professional – Módulo 3",
+        "https://www.youtube.com/watch?v=gr4ph-db": "Graph databases in 10 minutes - YouTube",
+        "https://arxiv.org/abs/2603.00123": "[2603.00123] Hierarchical graphs for vector search",
+    }
+    with open_graph(writable) as g:
+        g.save_tabs([{"url": u, "title": t, "lastAccessed": (now - 3600) * 1000} for u, t in urls.items()], now=now)
+        res = g.loop_threads(lang="es")
+        groups = sorted(sorted(x["url"] for x in t["items"]) for t in res["threads"])
+        assert groups == [
+            sorted(list(urls)[:3]),          # hackathon: SQLite lock -> search -> Relate blog -> Devpost -> Cypher
+            sorted(list(urls)[3:5]),         # Neo4j certification -> video
+        ]
+        assert [x["url"] for x in res["standalone"]] == ["https://arxiv.org/abs/2603.00123"]
+        hack = next(t for t in res["threads"] if len(t["items"]) == 3)
+        assert hack["name"].startswith("Relate Hackathon")
+        chain = max(hack["links"], key=lambda l: len(l["through"]))["through"]
+        assert any(x.startswith("🔍 sqlite alternative") for x in chain)
+        assert res["summary"].startswith("6 pendientes") and "2 hilos" in res["summary"]
+
+        # A hub (homepage linking to 40 pages) must NOT glue two unrelated tabs into one thread.
+        hub, a, b = "https://portal.example.com/", "https://portal.example.com/a", "https://portal.example.com/b"
+        g.run("UNWIND $u AS u MERGE (:Page {url: u, title: u, domain: 'portal.example.com'})",
+              {"u": [hub, a, b] + [f"{hub}x{i}" for i in range(40)]})
+        g.run("MATCH (h:Page {url: $h}) UNWIND $u AS u MATCH (p:Page {url: u}) "
+              "MERGE (h)-[:NAVIGATED_TO {visit_id: -1, timestamp: 0}]->(p)",
+              {"h": hub, "u": [a, b] + [f"{hub}x{i}" for i in range(40)]})
+        g.save_tabs([{"url": u, "title": u, "lastAccessed": (now - 60) * 1000} for u in (a, b)], now=now)
+        res = g.loop_threads()
+        assert not any({a, b} <= {x["url"] for x in t["items"]} for t in res["threads"])
+        assert {a, b} <= {x["url"] for x in res["standalone"]}

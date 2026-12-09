@@ -187,6 +187,28 @@ def cmd_loops(args: argparse.Namespace) -> int:
     return _with_graph(run, args.db)
 
 
+def cmd_threads(args: argparse.Namespace) -> int:
+    def run(g):
+        res = g.loop_threads(max_hops=args.hops, limit=args.limit)
+        if args.json:
+            _dump(res)
+            return 0
+        print(res["summary"] + "\n")
+        for t in res["threads"]:
+            print(f"🧵 {t['name']}")
+            for x in t["items"]:
+                print(f"   {x['emoji']} {x['title'][:70]}")
+            best = max(t["links"], key=lambda l: len(l["through"]), default=None)
+            if best and best["through"]:
+                print("   ↳ " + " → ".join([best["from"][:30], *best["through"], best["to"][:30]]))
+            print()
+        if res["standalone"]:
+            print("· " + "\n· ".join(f"{x['emoji']} {x['title'][:70]}" for x in res["standalone"]))
+        print(f"\n({res['how']})")
+        return 0
+    return _with_graph(run, args.db)
+
+
 def cmd_remind(args: argparse.Namespace) -> int:
     try:
         with open_graph(args.db) as g:
@@ -639,6 +661,12 @@ def build_parser() -> argparse.ArgumentParser:
     lp.add_argument("--limit", type=int, default=30)
     lp.add_argument("--json", action="store_true")
     lp.set_defaults(func=cmd_loops)
+
+    th = sub.add_parser("threads", help="group pending items into threads the graph links (shortestPath)")
+    th.add_argument("--hops", type=int, default=4)
+    th.add_argument("--limit", type=int, default=30)
+    th.add_argument("--json", action="store_true")
+    th.set_defaults(func=cmd_threads)
 
     rm = sub.add_parser("remind", help="schedule a reminder about a page or file")
     rm.add_argument("target", help="URL or file name")

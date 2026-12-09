@@ -78,6 +78,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     nudgeNow: () => pollNudges(),
     reopen: () => bgReopenLast(),
     discard: () => bgDiscard(),
+    openLazy: () => bgOpenLazy((msg.urls || []).filter(u => TRACKABLE.test(u)).slice(0, 60), String(msg.title || "Organ").slice(0, 40)),
   }[msg && msg.cmd];
   if (!run) return false;
   run().then(r => { refreshBadge().catch(() => {}); reply({ ok: true, result: r }); })

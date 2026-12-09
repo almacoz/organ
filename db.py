@@ -408,6 +408,20 @@ RETURN [n IN nodes(p) | {{kind: labels(n)[0], key: coalesce(n.url, n.uid, n.term
                                   src: coalesce(startNode(r).url, startNode(r).uid, startNode(r).term)}}] AS rels
 """
 
+#: Pending items that the graph links within a few hops, skipping "hub" nodes (a homepage or an inbox
+#: touching hundreds of pages proves nothing). One query for all pairs.
+THREAD_HUB_DEGREE = 30
+LOOP_PAIR_PATHS = """
+UNWIND $pairs AS pr
+MATCH (a:Page {url: pr[0]}), (b:Page {url: pr[1]})
+MATCH p = shortestPath((a)-[:NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES*..%d]-(b))
+WHERE ALL(n IN nodes(p)[1..-1] WHERE COUNT { (n)--() } <= $hub)
+RETURN pr[0] AS a, pr[1] AS b, length(p) AS hops,
+       [n IN nodes(p)[1..-1] | {kind: labels(n)[0], key: coalesce(n.url, n.uid, n.term, n.name),
+                                title: coalesce(n.title, n.filename, n.term, n.name)}] AS via
+"""
+
+
 # --------------------------------------------------------------------------- #
 # Cypher: agent memory layer (Note / Tag / Project). Only these labels are ever written by tools.
 # --------------------------------------------------------------------------- #
@@ -745,6 +759,19 @@ def _breadcrumb(trail: dict, *, mark: int | None = None, tail: str = "") -> str:
 # --------------------------------------------------------------------------- #
 # The Relate wrapper
 # --------------------------------------------------------------------------- #
+
+_SEARCH_SUFFIX = re.compile(r"\s+[-–]\s+(Google Search|Buscar con Google|Búsqueda de Google|Bing|DuckDuckGo)$", re.I)
+
+
+def _via_label(n: dict) -> str:
+    """Readable name for a node a thread passes through: searches show as 🔍 term, files as 📄 name."""
+    title = n.get("title") or n.get("key") or ""
+    if n.get("kind") == "Search" or _SEARCH_SUFFIX.search(title):
+        return "🔍 " + _clip(_SEARCH_SUFFIX.sub("", title), 45)
+    if n.get("kind") == "File":
+        return "📄 " + _clip(title, 45)
+    return _clip(title, 50)
+
 
 def _secs(v: Any) -> int:
     """Browser timestamps come in ms (tab.lastAccessed); store seconds."""
@@ -1688,6 +1715,61 @@ class Graph:
             return {"error": f"No loop with id {loop_id!r}."}
         return {"ok": True, "id": loop_id, "action": action, **({"until": iso(until)} if action == "snooze" else {})}
 
+
+    def loop_threads(self, kind: str = "", max_hops: int = 4, limit: int = 30,
+                     now: float | None = None, lang: str = "en") -> dict:
+        """Group pending items into threads: two items share a thread when the graph links them by a short
+        path of navigations / searches / downloads / project membership. Seven tabs can be two tasks."""
+        lang = loops.lang_of(lang)
+        data = self.open_loops(kind=kind, limit=limit, now=now, lang=lang, history_days=0)
+        items = data["loops"]
+        urls = [x["url"] for x in items]
+        pairs = [[a, b] for i, a in enumerate(urls) for b in urls[i + 1:]]
+        hops = max(1, min(int(max_hops), 6))
+        rows = self.run(LOOP_PAIR_PATHS % hops, {"pairs": pairs, "hub": THREAD_HUB_DEGREE}) if pairs else []
+        parent = {u: u for u in urls}
+
+        def find(u: str) -> str:
+            while parent[u] != u:
+                parent[u] = parent[parent[u]]
+                u = parent[u]
+            return u
+
+        for r in rows:
+            parent[find(r["a"])] = find(r["b"])
+        groups: dict[str, list[str]] = {}
+        for u in urls:
+            groups.setdefault(find(u), []).append(u)
+        by_url = {x["url"]: x for x in items}
+        threads, alone = [], []
+        for members in groups.values():
+            if len(members) == 1:
+                alone.append(by_url[members[0]])
+                continue
+            mset = set(members)
+            links = [r for r in rows if r["a"] in mset]
+            # Name the thread after the node its links pass through most often (the shared cause).
+            seen: dict[str, list] = {}
+            for r in links:
+                for n in r["via"]:
+                    if n["title"]:
+                        seen.setdefault(n["key"], [0, n])[0] += 1
+            hub = max(seen.values(), key=lambda v: v[0])[1] if seen else None
+            name = _clip(hub["title"], 70) if hub else _clip(by_url[members[0]]["title"], 70)
+            threads.append({
+                "name": name,
+                "via": hub,
+                "items": [by_url[u] for u in members],
+                "links": [{"from": _clip(by_url[r["a"]]["title"], 60), "to": _clip(by_url[r["b"]]["title"], 60),
+                           "hops": r["hops"], "through": [_via_label(n) for n in r["via"]],
+                           "through_keys": [n["key"] for n in r["via"]]}
+                          for r in sorted(links, key=lambda r: r["hops"])],
+            })
+        threads.sort(key=lambda t: -len(t["items"]))
+        return {"pending": len(items), "threads": threads, "standalone": alone,
+                "summary": loops.msg("threads_summary", lang, n=len(items), t=len(threads), s=len(alone)),
+                "how": f"shortestPath over NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES, ≤{hops} hops, "
+                       f"skipping hub nodes with degree > {THREAD_HUB_DEGREE}"}
 
     def due_nudges(self, now: float | None = None, mark: bool = True, max_items: int = 3,
                    lang: str = "en") -> list[dict]:

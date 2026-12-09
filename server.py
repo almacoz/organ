@@ -128,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
             if (method, path) == ("GET", "/loops"):
                 with open_graph(_State.db) as g:
                     return self._send(200, g.open_loops(limit=60, lang=lang))
+            if (method, path) == ("GET", "/threads"):
+                with open_graph(_State.db) as g:
+                    return self._send(200, g.loop_threads(limit=60, lang=lang))
             if (method, path) == ("POST", "/nudges"):
                 _maybe_sync()
                 with open_graph(_State.db) as g:

@@ -246,6 +246,7 @@ _TEMPLATES = {
         "reminder_title": "⏰ Reminder",
         "digest_title": "📌 {n} things pending",
         "digest": "{summary}. Open the list to decide what to do with them.",
+        "threads_summary": "{n} pending items, but the graph links them into {t} threads + {s} standalone",
     },
     "es": {
         "course": "No te olvides de «{title}»: no lo tocas hace {age}.",
@@ -261,6 +262,7 @@ _TEMPLATES = {
         "reminder_title": "⏰ Recordatorio",
         "digest_title": "📌 {n} pendientes",
         "digest": "{summary}. Abre la lista para decidir qué hacer con ellos.",
+        "threads_summary": "{n} pendientes, pero el grafo los une en {t} hilos + {s} sueltos",
     },
 }
 

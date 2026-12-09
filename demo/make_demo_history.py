@@ -167,6 +167,24 @@ def scenario(b: Builder, now: float) -> None:
     iss = b.visit("https://github.com/relatedb/relate/issues/212", "shortestPath with relationship filters · Issue #212", t + 240, frm=cd)
     b.visit("https://stackoverflow.com/questions/77001234/cypher-shortestpath-filter", "Cypher shortestPath with a filter - Stack Overflow", t + 420, frm=iss)
 
+    # --- 2.6 days ago: the SQLite lock pushes the search for an embedded graph -> hackathon ----
+    # (links the SQLite / Relate / Devpost tabs into ONE thread that only a path query can see)
+    t = now - 2.6 * day
+    so2 = b.visit("https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked",
+                  "Python SQLite: database is locked - Stack Overflow", t, transition=TYPED)
+    alt = b.search("sqlite alternative embedded graph database", t + 30, frm=so2)
+    mr = b.visit("https://neo4j.com/blog/agentic-ai/meet-relate/", "Meet Relate by Neo4j: An Embedded Database for AI Agents", t + 70, frm=alt)
+    hk = b.visit("https://relate-hackathon.devpost.com/", "Relate Hackathon: Context, Connected - Devpost", t + 200, frm=mr)
+    b.visit("https://devpost.com/software/browsergraph/submit", "Submit your project – Relate Hackathon | Devpost", t + 420, frm=hk)
+    rc = b.visit("https://relatedb.ai/docs/cypher", "Cypher support - Relate docs", t + 600, frm=hk)
+    # --- 4 days ago: a separate thread, the Neo4j certification -----------------------------------
+    t = now - 4 * day - 3_600
+    ce = b.search("neo4j certification", t)
+    ga = b.visit("https://graphacademy.neo4j.com/courses/neo4j-certification/", "Neo4j Certified Professional | GraphAcademy", t + 30, frm=ce)
+    m3 = b.visit("https://graphacademy.neo4j.com/courses/neo4j-certification/module-3",
+                 "Neo4j Certified Professional – Módulo 3 | GraphAcademy", t + 400, frm=ga)
+    b.visit("https://www.youtube.com/watch?v=gr4ph-db", "Graph databases in 10 minutes - YouTube", t + 900, frm=m3)
+
     # --- chrome:// and file:// pages must be ignored ----------------------------------------------
     b.visit("chrome://settings/", "Settings", now - 100, transition=TYPED)
 

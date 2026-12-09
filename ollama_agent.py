@@ -155,6 +155,16 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "group_open_loops",
+            "description": "Groups pending tabs into THREADS: items the graph links by a short path (same search, "
+                           "same browsing session, same project). Use for 'which of these are the same task?', "
+                           "'make sense of my tabs', 'what's related', 'threads'.",
+            "parameters": {"type": "object", "properties": {"max_hops": {"type": "integer", "default": 4}}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_top_connected_domains",
             "description": "Rank domains that act as research bridges or download gateways.",
             "parameters": {
@@ -322,6 +332,8 @@ def execute_tool(
                 elif name == "list_open_loops":
                     result = g.open_loops(kind=str(args.get("kind") or ""), limit=_clamp(args.get("limit"), 1, 30, 15),
                                           lang=lang)
+                elif name == "group_open_loops":
+                    result = g.loop_threads(max_hops=_clamp(args.get("max_hops"), 1, 6, 4), lang=lang)
                 elif name == "get_top_connected_domains":
                     result = g.top_connected_domains(limit=_clamp(args.get("limit"), 1, 30, 10))
                 elif name == "recall":
@@ -381,6 +393,25 @@ def _when_label(iso_ts: str | None, lang: str) -> str:
     if d == 1:
         return ("mañana " if lang == "es" else "tomorrow ") + hm
     return f"{_DAYS['es' if lang == 'es' else 'en'][dt.weekday()]} {dt.day} · {hm}"
+
+
+def render_threads(data: dict[str, Any], lang: str = "en") -> str:
+    """Threads laid out by code: one block per thread with the chain that links it, then loose ends."""
+    es = loops.lang_of(lang) == "es"
+    out = [data.get("summary", "") + ":"]
+    for t in data.get("threads", [])[:6]:
+        out.append(f"\n🧵 {t['name']}")
+        out += [f"   {x['emoji']} {x['title'][:70]}" for x in t["items"]]
+        best = max(t.get("links", []), key=lambda l: len(l["through"]), default=None)
+        if best and best["through"]:
+            out.append(("   ↳ unidas por: " if es else "   ↳ linked by: ") + " → ".join(best["through"]))
+    alone = data.get("standalone", [])
+    if alone:
+        out.append("\n" + ("Sueltos: " if es else "Standalone: ") + " · ".join(x["title"][:45] for x in alone[:8]))
+    if data.get("threads"):
+        out.append("\n" + ("Puedes cerrar un hilo entero de una vez desde la extensión (✓ Hilo terminado)."
+                            if es else "You can close a whole thread at once from the extension (✓ Whole thread done)."))
+    return "\n".join(out)
 
 
 def render_open_loops(data: dict[str, Any], lang: str = "en", kind: str = "") -> tuple[str, list[dict]]:
@@ -616,6 +647,12 @@ def _compact_for_llm(tool_name: str, data: dict[str, Any], max_chars: int = 3600
                 ],
             })
         compact = {"window": data.get("window"), "sessions": sessions}
+    elif tool_name == "group_open_loops":
+        compact = {"summary": data.get("summary"),
+                   "threads": [{"name": t["name"], "items": [x["title"][:60] for x in t["items"]],
+                                "why": max(t["links"], key=lambda l: len(l["through"]))["through"] if t["links"] else []}
+                               for t in (data.get("threads") or [])[:6]],
+                   "standalone": [x["title"][:60] for x in (data.get("standalone") or [])[:8]]}
     elif tool_name == "list_open_loops":
         # ask_user and history first, so truncation never drops them; keep only what a reply needs.
         compact = {
@@ -735,6 +772,7 @@ def run_turn(
             return (msg.get("content") or "").strip()
         used_tool = True
         listed: dict[str, Any] | None = None
+        threaded: dict[str, Any] | None = None
 
         for call in calls:
             fn = call.get("function") or {}
@@ -752,11 +790,17 @@ def run_turn(
             )
             if name == "list_open_loops" and "error" not in tool_out:
                 listed = {"data": tool_out, "kind": loops.normalize_kind(raw_args.get("kind"))}
+            if name == "group_open_loops" and "error" not in tool_out and len(calls) == 1:
+                threaded = tool_out
             messages.append({
                 "role": "tool",
                 "name": name,
                 "content": _compact_for_llm(name, tool_out),
             })
+        if threaded is not None:
+            text = render_threads(threaded, lang)
+            messages.append({"role": "assistant", "content": text})
+            return text
         if listed and len(calls) == 1:
             # The pending list is laid out by code: short, numbered, answerable by number.
             text, items = render_open_loops(listed["data"], lang, listed["kind"])

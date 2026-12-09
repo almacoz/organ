@@ -44,3 +44,7 @@ body.full #loops { max-height: none; }
 .loop .row button { padding: 3px 8px; font-size: 11.5px; }
 footer { padding: 8px 14px 12px; font-size: 11px; border-top: 1px solid var(--border); }
 .small { font-size: 11px; margin-top: 8px; }
+.thread { border-left: 3px solid #7c3aed; margin-bottom: 6px; }
+.thread .tname { font-weight: 700; }
+.thread ul { margin: 4px 0 0; padding-left: 16px; }
+.thread li a { font-weight: 500; }

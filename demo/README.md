@@ -4,7 +4,7 @@ Everything here is **fake data** — a made-up Chrome history — so the demo is
 
 | File | What it is |
 |---|---|
-| `make_demo_history.py` | Writes `demo_History`, a fake Chrome `History` SQLite file: 7 browsing sessions over 9 days with searches, cross-site trails and 6 downloads, plus a 40-day-old visit to the same Relate pages that must **not** be stitched into the recent trail. `--noise 100000` adds random browsing for benchmarks. |
+| `make_demo_history.py` | Writes `demo_History`, a fake Chrome `History` SQLite file: 9 browsing sessions over 9 days (two of them tie pending tabs into threads) with searches, cross-site trails and 6 downloads, plus a 40-day-old visit to the same Relate pages that must **not** be stitched into the recent trail. `--noise 100000` adds random browsing for benchmarks. |
 | `demo_tabs.json` | 8 fake open tabs (a Neo4j certification module, a shopping cart, a Devpost submission form, a Stack Overflow answer…). `cli.py demo` saves and closes them exactly as the browser extension would. |
 | `demo.rl` | The Relate store built from it (`sync`). Query it directly: `python cli.py --db demo/demo.rl ask invoice`. |
 | `index.html` | The offline viewer **with an agent replay**: open it, go to the 🤖 *Agente* tab, press ▶ *Reproducir*. |

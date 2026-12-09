@@ -176,6 +176,19 @@ def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list
             why = f" — 🔍 «{ctx['searched_for'][0]}»" if ctx.get("searched_for") else ""
             lines.append(f"{l['emoji']} {l['title'][:60]} ({P['idle'].format(age=_age(l['idle'], lang))}){why}")
             keys.append(l["url"])
+    elif tool == "group_open_loops":
+        import loops as _loops
+        lines.append(_loops.msg("threads_summary", lang, n=result.get("pending", 0),
+                                t=len(result.get("threads", [])), s=len(result.get("standalone", []))))
+        for t in result.get("threads", [])[:3]:
+            lines.append(f"🧵 {t['name']}: " + " · ".join(x["title"][:38] for x in t["items"]))
+            best = max(t.get("links", []), key=lambda l: len(l["through"]), default=None)
+            if best and best.get("through"):
+                lines.append("   ↳ " + " → ".join([best["from"][:30], *[x[:34] for x in best["through"]], best["to"][:30]]))
+                keys.extend(best.get("through_keys", []))
+            keys.extend(x["url"] for x in t["items"])
+            if t.get("via") and t["via"].get("key"):
+                keys.append(t["via"]["key"])
     elif tool == "remind_me":
         sv = result.get("saved", {})
         if sv:
@@ -265,6 +278,9 @@ DEMO_SCRIPT: list[tuple[str, str, str, dict[str, Any]]] = [
     ("I closed all my tabs with the extension. What did I leave pending?",
      "Cerré todas mis pestañas con la extensión. ¿Qué dejé pendiente?",
      "list_open_loops", {"limit": 8}),
+    ("So many tabs... which of these are actually the same task?",
+     "Tantas pestañas... ¿cuáles son en realidad la misma tarea?",
+     "group_open_loops", {"max_hops": 4}),
     ("Remind me tomorrow about module 3 of the Neo4j cert, the exam is on Friday.",
      "Recuérdame mañana el módulo 3 de la cert de Neo4j, el examen es el viernes.",
      "remind_me", {"target": "https://graphacademy.neo4j.com/courses/neo4j-certification/module-3",
@@ -337,6 +353,7 @@ def run_demo_script(open_graph: Callable, db_path: str | Path) -> dict[str, Any]
         "get_top_connected_domains": lambda g, a: g.top_connected_domains(limit=a.get("limit", 10)),
         "run_cypher": lambda g, a: g.run_read_only(a["query"], a.get("params", {}), limit=a.get("limit", 100)),
         "list_open_loops": lambda g, a: g.open_loops(kind=a.get("kind", ""), limit=a.get("limit", 20)),
+        "group_open_loops": lambda g, a: g.loop_threads(max_hops=a.get("max_hops", 4), limit=a.get("limit", 30)),
         "remind_me": lambda g, a: g.remind(a["target"], a["text"], a.get("when", "tomorrow")),
         "resolve_loop": lambda g, a: g.resolve_loop(a["loop_id"], a.get("action", "done"), a.get("days", 1)),
     }

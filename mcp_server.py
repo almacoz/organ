@@ -303,6 +303,24 @@ def list_open_loops(kind: str = "", include_done: bool = False, limit: int = 20)
         return g.open_loops(kind=kind, include_done=include_done, limit=_clamp(limit, 1, 100))
 
 
+@mcp.tool(annotations=_READ_ONLY)
+def group_open_loops(kind: str = "", max_hops: int = 4, limit: int = 30) -> dict[str, Any]:
+    """Which pending things are really the SAME task? Groups the open loops into threads: two items share
+    a thread when a short path in the graph (navigations, searches, downloads, project membership) links
+    them, ignoring hub pages such as homepages or inboxes. Each thread has a `name` (the page or search
+    its links pass through), its `items`, and `links` with the pages in between, so you can explain WHY
+    they belong together. `standalone` items share nothing. Use it for "help me make sense of my 40 tabs",
+    "what are the real tasks here?", or before a review, so one decision can close a whole thread.
+
+    Args:
+        kind: optional filter (course, shopping, application, work, reading, video, other).
+        max_hops: how far apart two items may be (1-6, default 4).
+        limit: max pending items to consider (2-60).
+    """
+    with open_graph(read_only=True) as g:
+        return g.loop_threads(kind=kind, max_hops=_clamp(max_hops, 1, 6), limit=_clamp(limit, 2, 60))
+
+
 # --------------------------------------------------------------------------- #
 # Write tools (agent memory layer only) - hidden with --read-only
 # --------------------------------------------------------------------------- #

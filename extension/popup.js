@@ -16,8 +16,8 @@ function say(text, isErr = false) {
   m.classList.toggle("err", isErr);
 }
 
-function ask(cmd) {
-  return new Promise(resolve => chrome.runtime.sendMessage({ cmd }, resolve));
+function ask(cmd, extra = {}) {
+  return new Promise(resolve => chrome.runtime.sendMessage({ cmd, ...extra }, resolve));
 }
 
 async function countTabs() {
@@ -81,17 +81,56 @@ async function loadLoops() {
     b.disabled = true;
     try {
       await bgApi("/resolve", { id, action: b.dataset.act, days: 1 });
-      loadLoops();
+      refresh();
     } catch (e) { say(e.message, true); }
   }));
 }
+
+// Threads: pending items the graph links by a short path (same search, same session, same project).
+async function loadThreads() {
+  let res;
+  try { res = await bgApi("/threads"); } catch (_) { return; }
+  const threads = res.threads || [];
+  $("threads-sec").hidden = !threads.length;
+  if (!threads.length) return;
+  $("thread-count").textContent = threads.length;
+  $("threads-sum").textContent = res.summary || "";
+  $("threads").innerHTML = threads.map((t, i) => {
+    // Show the longest chain: it tells the story of how these tabs are related.
+    const best = t.links.reduce((a, l) => (l.through.length > (a ? a.through.length : -1) ? l : a), null);
+    const why = best && best.through.length
+      ? `<div class="ctx">${T.linkedBy} ${esc(best.from)} → ${best.through.map(esc).join(" → ")} → ${esc(best.to)}</div>` : "";
+    return `<div class="loop thread" data-i="${i}">
+      <div class="tname">🧵 ${esc(t.name)}</div>
+      <ul>${t.items.map(x => `<li><a href="${esc(x.url)}" target="_blank" title="${esc(x.url)}">${esc(x.title)}</a></li>`).join("")}</ul>
+      ${why}
+      <div class="row"><button data-tact="open">${T.openThread(t.items.length)}</button>
+        <button data-tact="done">${T.doneThread}</button></div>
+    </div>`;
+  }).join("");
+  $("threads").querySelectorAll("button[data-tact]").forEach(b => b.addEventListener("click", async () => {
+    const t = threads[Number(b.closest("[data-i]").dataset.i)];
+    b.disabled = true;
+    if (b.dataset.tact === "open") {
+      const r = await ask("openLazy", { urls: t.items.map(x => x.url), title: "🧵 " + t.name });
+      say(r && r.ok ? T.reopened(r.result.reopened) : (r ? r.error : T.error), !(r && r.ok));
+    } else {
+      try {
+        for (const x of t.items) await bgApi("/resolve", { id: x.id, action: "done", days: 1 });
+        refresh();
+      } catch (e) { say(e.message, true); }
+    }
+  }));
+}
+
+function refresh() { loadLoops(); loadThreads(); }
 
 $("btn-save").addEventListener("click", async () => {
   say(T.saving);
   const r = await ask("save");
   if (!r || !r.ok) return say(r ? r.error : T.error, true);
   say(T.saved(r.result.saved_count));
-  loadLoops();
+  refresh();
 });
 
 $("btn-park").addEventListener("click", async () => {
@@ -128,4 +167,4 @@ $("btn-discard").addEventListener("click", async () => {
 showReopen();
 
 countTabs();
-loadLoops();
+refresh();
