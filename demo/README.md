@@ -38,8 +38,8 @@ python cli.py --db demo/demo.rl view --agent-trace /tmp/calls.jsonl --out demo/r
 
 ## 2-minute video script
 
-**Idea in one line:** *close your 40 tabs; your agent remembers why you had them and where they led, because
-Relate keeps the connections.* Show the graph doing something a list can't (threads), then the agent using it.
+**Idea in one line:** *agents remember what you tell them; Organ remembers what you do, and keeps it as a graph,
+so every tab keeps its path.* Show the graph doing something a list can't (threads), then the agent using it.
 
 ### Before recording (10 min)
 
@@ -57,14 +57,14 @@ Relate keeps the connections.* Show the graph doing something a list can't (thre
 
 | Time | On screen | Voice-over |
 |---|---|---|
-| 0:00–0:12 | Crowded tab strip, ~40 tabs. | "I keep forty tabs open because closing them feels like forgetting. So I built Organ, on Relate, the embedded Neo4j." |
+| 0:00–0:12 | Crowded tab strip, ~40 tabs; a browser restart with the restored session as a messy pile (or Activity Monitor for 2 s). | "My computer starts slow, my browser is heavy, and I have forty tabs I keep ignoring. When the browser restarts I restore them and it's a pile with no reason. And my downloads: a file with a strange name, no idea where it came from. So I built Organ, on Relate, the embedded Neo4j." |
 | 0:12–0:25 | Click the extension → **Save & close all** → confirm → the pending page opens. | "One click: every tab goes into a graph on my own disk, one Relate file, and closes. Nothing is uploaded." |
 | 0:25–0:50 | Scroll to **Threads (found by the graph)**. Hover the *linked by* chain of the first thread. | "A list would show me seven loose tabs. The graph sees two tasks. Relate walks the graph out from every pending tab, never through hubs like Google's homepage, and sees where they meet. This Stack Overflow error, the Relate blog and the hackathon form were opened days apart, but they're one story: I hit a SQLite lock, searched for an alternative, found Relate, found this hackathon." |
 | 0:50–1:00 | Click **↗ Open these 3 (unloaded)** → the collapsed purple group appears in the tab strip. | "And they come back without eating my RAM: one collapsed group, unloaded until I click." |
 | 1:00–1:25 | Claude Desktop: *"What did I leave pending, and which of these are the same task?"* Expand the `list_open_loops` / `group_open_loops` calls. Then: *"Remind me tomorrow about module 3, the exam is on Friday."* → `remind_me`. | "Claude reads the same graph through MCP. It knows *why* each tab exists: the search that led there, what I downloaded, my notes. When it schedules a reminder, it writes it onto that page's node." |
 | 1:25–1:35 | The notification you scheduled pops up → click **Open** → the course tab comes back. | "The agent schedules, the extension delivers." |
 | 1:35–1:50 | `demo/index.html` → 🤖 **Agent** → step 2 (the thread lights up), then the `find_file_origin` step (search → page → page → file). | "Every answer is a path you can see. Search, page, page, download, even across days. That's context, connected." |
-| 1:50–2:00 | README section *Local by design*: the data table and the shield bullets. End on `./start.sh`. | "All local. With Ollama nothing leaves the machine; with Claude, a privacy shield strips secrets and blocked sites first. One command to try it. Organ." |
+| 1:50–2:00 | README section *Local by design*: the data table and the shield bullets. End on `./start.sh`. | "Agents remember what you tell them. Organ remembers what you do, and as a graph, every tab keeps its path. All local; one command to try it. Organ." |
 
 Cut list if you run long:
 - drop 1:25–1:35 (the notification), and mention it in the voice-over instead;

@@ -1,12 +1,27 @@
 # Organ
 
-**Close your 40 tabs. Your agent remembers why you had them, and where they led.**
+**Agents remember what you tell them. Organ remembers what you do, and keeps it as a graph, so every tab keeps its path.**
+
+### The problem
+
+My computer takes forever to start and the browser feels heavy, and I keep ignoring the 40+ tabs I have open,
+because closing them feels like forgetting. Then the browser restarts, something is lost, I restore the session
+and it is a pile with no order and no reason. Same with downloads: a file with a strange name, and no idea
+where it came from.
+
+### What Organ does
 
 Organ saves your open tabs and your Chrome / Brave / Edge history into a **local graph built on
-[Relate by Neo4j](https://relatedb.ai)** (embedded Neo4j: one `.rl` file, Cypher, no server). Your AI agent
-(Claude Desktop, Cursor, Codex, or a fully offline Ollama model) reads that graph through
-[MCP](https://modelcontextprotocol.io). It can tell you what you left pending, which tabs are really the same
-task, and where every download came from. It can remind you tomorrow, and remember what you told it.
+[Relate by Neo4j](https://relatedb.ai)** (embedded Neo4j: one `.rl` file, Cypher, no server). You close the
+tabs without fear, then prune: the graph shows which ones are really the same task and where every download
+came from. Your AI agent (Claude Desktop, Cursor, Codex, or a fully offline Ollama model) reads the same graph
+through [MCP](https://modelcontextprotocol.io). It can remind you tomorrow, and remember what you told it.
+
+### Why a graph
+
+A tab is not a row. It is the search that led to it, the pages you went through next, the file you downloaded
+from it. A list or a notes file keeps the *thing* and loses the *path*. In a graph the path is the data, so
+"which of these are the same task?" and "where did this file come from?" are plain Cypher queries, not guesses.
 
 Built for the **Relate by Neo4j Hackathon**, theme *"Context, connected"*.
 
