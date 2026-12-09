@@ -45,13 +45,59 @@ async function bgSnapshot(close) {
   return res;
 }
 
-// Undo the last "Save & close all": reopen the exact tabs, in the background, original order.
+// Reopen tabs WITHOUT keeping them loaded: tabs come back in one collapsed group and each is unloaded
+// (chrome.tabs.discard) as soon as Chrome has committed its URL, so it reloads only when clicked.
+// Discarding earlier would lose the URL, so we wait for the commit. At most LAZY_BATCH load at once.
+const LAZY_BATCH = 4;
+
+function unloadWhenCommitted(id) {
+  return new Promise(resolve => {
+    let finished = false;
+    const finish = async ok => {
+      if (finished) return;
+      finished = true;
+      chrome.tabs.onUpdated.removeListener(on);
+      clearTimeout(timer);
+      // discard() may hand back a tab with a NEW id: return the id that is valid afterwards.
+      let out = { id, unloaded: false };
+      if (ok) { try { const t = await chrome.tabs.discard(id); if (t) out = { id: t.id, unloaded: true }; } catch (_) {} }
+      resolve(out);
+    };
+    const committed = t => t && t.url && !/^about:blank/.test(t.url);
+    const on = (tabId, info, tab) => { if (tabId === id && committed(tab)) finish(true); };
+    const timer = setTimeout(() => finish(false), 10000);   // never committed: leave it loaded
+    chrome.tabs.onUpdated.addListener(on);
+    chrome.tabs.get(id).then(t => { if (committed(t)) finish(true); }).catch(() => finish(false));
+  });
+}
+
+async function bgOpenLazy(urls, groupTitle) {
+  const ids = [];
+  let unloaded = 0;
+  for (let i = 0; i < urls.length; i += LAZY_BATCH) {
+    const batch = [];
+    for (const url of urls.slice(i, i + LAZY_BATCH)) {
+      const t = await chrome.tabs.create({ url, active: false });
+      batch.push(unloadWhenCommitted(t.id));
+    }
+    for (const r of await Promise.all(batch)) { ids.push(r.id); if (r.unloaded) unloaded++; }
+  }
+  if (ids.length && chrome.tabs.group) {
+    try {
+      const gid = await chrome.tabs.group({ tabIds: ids });
+      await chrome.tabGroups.update(gid, { title: groupTitle, collapsed: true, color: "purple" });
+    } catch (_) { /* tab groups unsupported */ }
+  }
+  return { reopened: ids.length, unloaded };
+}
+
+// Undo the last "Save & close all": the same tabs, back in the strip, but not loaded.
 async function bgReopenLast() {
   const { lastClosed } = await chrome.storage.local.get("lastClosed");
   const urls = (lastClosed && lastClosed.urls) || [];
-  for (const url of urls) await chrome.tabs.create({ url, active: false });
+  const res = await bgOpenLazy(urls, `Organ · ${urls.length}`);
   await chrome.storage.local.remove("lastClosed");
-  return { reopened: urls.length };
+  return res;
 }
 
 // Free memory without closing anything: Chrome unloads background tabs and reloads them on click.
