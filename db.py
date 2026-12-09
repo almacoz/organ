@@ -528,7 +528,7 @@ RETURN count(t) AS n
 LIST_TABS = """
 MATCH (t:Tab) WHERE t.status IN $statuses
 RETURN t.url AS url, t.title AS title, t.domain AS domain, t.kind AS kind, t.status AS status,
-       t.first_seen AS first_seen, t.last_access AS last_access, t.parked_at AS parked_at,
+       t.pinned AS pinned, t.first_seen AS first_seen, t.last_access AS last_access, t.parked_at AS parked_at,
        t.snooze_until AS snooze_until, t.last_nudged AS last_nudged, t.done_at AS done_at
 """
 TAB_DONE = "MATCH (t:Tab {url: $url}) SET t.status = 'done', t.done_at = $now RETURN t.url AS url"
@@ -1638,7 +1638,7 @@ class Graph:
         lang = loops.lang_of(lang)
         kind = loops.normalize_kind(kind)
         statuses = ["open", "parked"] + (["done", "archived"] if include_done else [])
-        tabs = self.run(LIST_TABS, {"statuses": statuses})
+        tabs = [t for t in self.run(LIST_TABS, {"statuses": statuses}) if not loops.is_tab_noise(t)]
         archived = 0
         if not include_done:      # read-only callers can't archive, so filter here too
             archived = sum(1 for t in tabs if loops.is_archivable(t, now))
@@ -1792,7 +1792,7 @@ class Graph:
                             "url": r["location"] if (r["location"] or "").startswith("http") else None})
         reminded = {x["url"] for x in out if x["url"]}
         due = [t for t in self.run(LIST_TABS, {"statuses": ["open", "parked"]})
-               if loops.is_due(t, now) and t["url"] not in reminded]
+               if loops.is_due(t, now) and t["url"] not in reminded and not loops.is_tab_noise(t)]
         due.sort(key=lambda t: (-loops.priority(t), loops.idle_since(t)))
 
         midnight = int(datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())

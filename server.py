@@ -55,7 +55,10 @@ def _sync_loop(first_delay: float = 60.0) -> None:
             from sync import sync
             sync(_State.db, log=lambda m: None)
             _State.log(f"history synced in {time.time() - _State.last_sync:.1f} s")
-        except Exception as exc:  # history locked, no browser found... the bridge keeps working
+        except GraphLockedError:  # someone else (an agent, a request) has the file: try again soon
+            delay = 60.0
+            _State.log("history sync postponed 1 min: the graph was busy")
+        except Exception as exc:  # no browser found... the bridge keeps working
             _State.log(f"sync skipped: {exc}")
 
 

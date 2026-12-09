@@ -105,6 +105,22 @@ def headline(titles: list[str]) -> str:
     return _split_title(titles[0])[0] if titles else ""
 
 
+#: Open tabs that are part of how you use the browser, not something left unfinished.
+_TAB_NOISE_URL = re.compile(
+    r"(^|//)(www\.)?google\.[a-z.]+/?($|\?|#)|google\.[a-z.]+/(url|aclk|imgres)|googleadservices\.|doubleclick\.|"
+    r"accounts\.google\.|/(login|signin|sign-in|signup|sign-up|auth|oauth)\b|"
+    r"(^|//)(www\.)?linkedin\.com/(feed/?)?($|\?)|(^|//)(www\.)?(facebook|instagram|reddit)\.com/?($|\?)|"
+    r"(^|//)(www\.)?(x|twitter)\.com/(home)?/?($|\?)|(^|//)(www\.)?youtube\.com/?($|\?)", re.I)
+_TAB_NOISE_TITLE = re.compile(r"\b(sign ?in|log ?in|sign ?up|iniciar sesi[oó]n|registrarse|inicia sesi[oó]n)\b", re.I)
+
+
+def is_tab_noise(tab: dict) -> bool:
+    """Pinned tabs, searches, homepages, feeds and login screens never count as pending."""
+    url, title = tab.get("url") or "", tab.get("title") or ""
+    return bool(tab.get("pinned") or _SEARCH_PAGE.search(url) or _TAB_NOISE_URL.search(url)
+                or _TAB_NOISE_TITLE.search(title))
+
+
 def is_history_candidate(kind: str, url: str, title: str = "") -> bool:
     """Which history pages may be an unfinished task. Browsing a shop isn't one; a cart is."""
     if _SEARCH_PAGE.search(url) or _NOT_A_TASK.search(url) or _DONE_TITLE.search(title or ""):

@@ -757,3 +757,20 @@ def test_incremental_sync_reads_only_new_searches(tmp_path):
     assert sum(r.searches for r in third) == 1
     with open_graph(db, read_only=True) as g:
         assert g.run("MATCH (s:Search {term: 'relate threads'})-[:RESULTED_IN]->(p:Page) RETURN p.url AS u")[0]["u"] == url
+
+
+def test_pinned_tabs_searches_and_logins_are_not_pending(writable):
+    now = time.time()
+    tabs = [
+        {"url": "https://neo4j.com/", "title": "Neo4j Graph Intelligence Platform", "pinned": True},
+        {"url": "https://www.google.com/search?q=partes", "title": "partes - Google Search"},
+        {"url": "https://www.linkedin.com/login", "title": "Iniciar sesión o registrarse | LinkedIn"},
+        {"url": "https://www.linkedin.com/jobs/view/42", "title": "Data Engineer | LinkedIn"},
+        {"url": "https://www.youtube.com/watch?v=gr4ph-db", "title": "Graph databases in 10 minutes - YouTube"},
+    ]
+    with open_graph(writable) as g:
+        g.save_tabs([{**t, "lastAccessed": (now - 5 * 86400) * 1000} for t in tabs], now=now)
+        pending = {x["url"] for x in g.open_loops(now=now)["loops"]}
+        nudged = {n.get("url") for n in g.due_nudges(now=now, mark=False, max_items=10)}
+    assert pending == {"https://www.linkedin.com/jobs/view/42", "https://www.youtube.com/watch?v=gr4ph-db"}
+    assert "https://neo4j.com/" not in nudged and "https://www.google.com/search?q=partes" not in nudged
