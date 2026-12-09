@@ -41,7 +41,6 @@ if [ "$MODE" = demo ]; then
   DB=(--db "$ROOT/demo/demo.rl")
   SERVE=(serve)                          # demo: never sync the real history into the demo graph
   echo "▸ $("$VPY" cli.py "${DB[@]}" threads | head -1)"
-  "$VPY" -m webbrowser -t "file://$ROOT/demo/index.html" >/dev/null 2>&1 || true
 else
   echo "▸ Reading your browser history (local copy, nothing is uploaded)…"
   "$VPY" cli.py sync
@@ -55,13 +54,18 @@ cat <<EOF
 
   Organ is running. Leave this terminal open; Ctrl+C stops it.
 
+  Dashboard:        http://127.0.0.1:47811/   (opens by itself; also a button in the extension)
   Extension, once:  chrome://extensions → Developer mode → Load unpacked → $EXT$COPIED
   Agent (optional): .venv/bin/python cli.py ${DB[*]+${DB[*]} }install-mcp --client claude   (then restart Claude Desktop)
 
 EOF
 
+URL="http://127.0.0.1:47811/"
 if (exec 3<>/dev/tcp/127.0.0.1/47811) 2>/dev/null; then
   echo "  The bridge is already running on 127.0.0.1:47811 (another terminal or the login item)."
+  "$VPY" -m webbrowser -t "$URL" >/dev/null 2>&1 || true
   exit 0
 fi
+( for _ in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/47811) 2>/dev/null && break; sleep 0.5; done
+  "$VPY" -m webbrowser -t "$URL" >/dev/null 2>&1 || true ) &
 exec "$VPY" cli.py ${DB[@]+"${DB[@]}"} "${SERVE[@]}"

@@ -158,6 +158,7 @@ $("btn-park").addEventListener("click", async () => {
 $("pin-chk").addEventListener("change", () => {
   $("confirm-text").innerHTML = T.confirm(lastCount.closable + ($("pin-chk").checked ? lastCount.pinned : 0));
 });
+$("btn-dash").addEventListener("click", () => chrome.tabs.create({ url: "http://127.0.0.1:47811/" }));
 $("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });
 $("btn-park-yes").addEventListener("click", async () => {
   $("confirm").hidden = true;

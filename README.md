@@ -33,8 +33,9 @@ git clone https://github.com/almacoz/organ && cd organ
 ```
 
 One command, no questions. The first run installs into `.venv` (~30 s, needs Python 3.10+). Then `start.sh`:
-- builds the demo graph and opens the viewer;
-- keeps the extension's bridge running in that terminal.
+- builds the demo graph (or syncs yours with `--mine`);
+- keeps the extension's bridge running in that terminal;
+- opens the live dashboard at `http://127.0.0.1:47811/` (also the **Open dashboard** button in the extension).
 
 The demo mode never reads your browser history. `./start.sh --mine` uses your own history instead; it stays on your computer.
 

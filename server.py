@@ -22,6 +22,7 @@ Who may call it:
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from urllib.parse import parse_qs
 import sys
 import time
@@ -108,7 +109,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._dispatch("POST")
 
+    def _dashboard(self) -> None:
+        """The story viewer, rendered live from the graph (opened by hand in a browser, so no custom header)."""
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host not in ("127.0.0.1", "localhost") or self.headers.get("Origin"):
+            return self._send(403, {"error": "forbidden"})
+        try:
+            demo = Path(_State.db or "").name == "demo.rl" and (Path(_State.db).parent / "index.html")
+            if demo and demo.exists():          # demo graph: the prebuilt page that includes the agent replay
+                html = demo.read_text(encoding="utf-8")
+            else:
+                from viewer import render_html
+                with open_graph(_State.db, read_only=True) as g:
+                    html = render_html(g.export_graph(), title="Organ")
+        except GraphLockedError as exc:
+            return self._send(503, {"error": str(exc)})
+        body = html.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _dispatch(self, method: str) -> None:
+        if method == "GET" and self.path.partition("?")[0] in ("/", "/dashboard"):
+            return self._dashboard()
         why = self._allowed()
         if why:
             return self._send(403, {"error": why})
