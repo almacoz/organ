@@ -408,17 +408,23 @@ RETURN [n IN nodes(p) | {{kind: labels(n)[0], key: coalesce(n.url, n.uid, n.term
                                   src: coalesce(startNode(r).url, startNode(r).uid, startNode(r).term)}}] AS rels
 """
 
-#: Pending items that the graph links within a few hops, skipping "hub" nodes (a homepage or an inbox
-#: touching hundreds of pages proves nothing). One query for all pairs.
+#: Pending items that the graph links within a few hops, never THROUGH a "hub" (a homepage or an inbox
+#: touching hundreds of pages proves nothing). Each item expands its neighbourhood one hop at a time,
+#: refusing to expand hubs; two items share a thread when their neighbourhoods meet. Bounded by the
+#: hub degree, so it stays fast on real histories where shortestPath would wander through google.com.
 THREAD_HUB_DEGREE = 30
-LOOP_PAIR_PATHS = """
-UNWIND $pairs AS pr
-MATCH (a:Page {url: pr[0]}), (b:Page {url: pr[1]})
-MATCH p = shortestPath((a)-[:NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES*..%d]-(b))
-WHERE ALL(n IN nodes(p)[1..-1] WHERE COUNT { (n)--() } <= $hub)
-RETURN pr[0] AS a, pr[1] AS b, length(p) AS hops,
-       [n IN nodes(p)[1..-1] | {kind: labels(n)[0], key: coalesce(n.url, n.uid, n.term, n.name),
-                                title: coalesce(n.title, n.filename, n.term, n.name)}] AS via
+_THREAD_RELS = "NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES"
+LOOP_START_NODES = """
+UNWIND $urls AS u MATCH (p:Page {url: u}) RETURN u AS url, id(p) AS id
+"""
+LOOP_NEIGHBOURS = f"""
+UNWIND $ids AS x
+MATCH (n) WHERE id(n) = x
+MATCH (n)-[:{_THREAD_RELS}]-(m)
+WITH x, m, COUNT {{ (m)--() }} AS deg
+WHERE deg <= $hub
+RETURN DISTINCT x, id(m) AS id, labels(m)[0] AS kind,
+       coalesce(m.url, m.uid, m.term, m.name) AS key, coalesce(m.title, m.filename, m.term, m.name) AS title
 """
 
 
@@ -1727,9 +1733,52 @@ class Graph:
         data = self.open_loops(kind=kind, limit=limit, now=now, lang=lang, history_days=0)
         items = data["loops"]
         urls = [x["url"] for x in items]
-        pairs = [[a, b] for i, a in enumerate(urls) for b in urls[i + 1:]]
         hops = max(1, min(int(max_hops), 6))
-        rows = self.run(LOOP_PAIR_PATHS % hops, {"pairs": pairs, "hub": THREAD_HUB_DEGREE}) if pairs else []
+        radius = (hops + 1) // 2
+        start = {r["url"]: r["id"] for r in self.run(LOOP_START_NODES, {"urls": urls})} if urls else {}
+        # reach[node_id][url] = (depth, parent_id): how each pending item reaches a node, for path rebuilding
+        reach: dict[int, dict[str, tuple[int, int | None]]] = {nid: {u: (0, None)} for u, nid in start.items()}
+        info: dict[int, dict] = {}
+        frontier = {u: {nid} for u, nid in start.items()}
+        for depth in range(1, radius + 1):
+            ids = sorted({n for f in frontier.values() for n in f})
+            if not ids:
+                break
+            rows = self.run(LOOP_NEIGHBOURS, {"ids": ids, "hub": THREAD_HUB_DEGREE})
+            nbrs: dict[int, list[int]] = {}
+            for r in rows:
+                nbrs.setdefault(r["x"], []).append(r["id"])
+                info[r["id"]] = {"kind": r["kind"], "key": r["key"], "title": r["title"]}
+            nxt: dict[str, set[int]] = {}
+            for u, f in frontier.items():
+                for n in f:
+                    for m in nbrs.get(n, []):
+                        if u not in reach.setdefault(m, {}):
+                            reach[m][u] = (depth, n)
+                            nxt.setdefault(u, set()).add(m)
+            frontier = nxt
+
+        def chain(u: str, node: int) -> list[int]:
+            out = []
+            while node is not None:
+                out.append(node)
+                node = reach[node][u][1]
+            return out            # node ... start(u)
+
+        best: dict[tuple[str, str], tuple[int, int]] = {}
+        for node, who in reach.items():
+            us = sorted(who)
+            for i, a in enumerate(us):
+                for b in us[i + 1:]:
+                    d = who[a][0] + who[b][0]
+                    if d <= hops and (d < best.get((a, b), (99, 0))[0]):
+                        best[(a, b)] = (d, node)
+        rows = []
+        for (a, b), (d, node) in best.items():
+            path = list(reversed(chain(a, node))) + chain(b, node)[1:]       # start(a) ... node ... start(b)
+            via = [info[n] for n in path[1:-1] if n in info]
+            rows.append({"a": a, "b": b, "hops": d, "via": via})
+
         parent = {u: u for u in urls}
 
         def find(u: str) -> str:
@@ -1755,7 +1804,7 @@ class Graph:
             seen: dict[str, list] = {}
             for r in links:
                 for n in r["via"]:
-                    if n["title"]:
+                    if n["title"] and n["key"] not in mset:
                         seen.setdefault(n["key"], [0, n])[0] += 1
             hub = max(seen.values(), key=lambda v: v[0])[1] if seen else None
             name = _clip(hub["title"], 70) if hub else _clip(by_url[members[0]]["title"], 70)
@@ -1771,8 +1820,8 @@ class Graph:
         threads.sort(key=lambda t: -len(t["items"]))
         return {"pending": len(items), "threads": threads, "standalone": alone,
                 "summary": loops.msg("threads_summary", lang, n=len(items), t=len(threads), s=len(alone)),
-                "how": f"shortestPath over NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES, ≤{hops} hops, "
-                       f"skipping hub nodes with degree > {THREAD_HUB_DEGREE}"}
+                "how": f"neighbourhoods of each pending item over NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES, "
+                       f"paths ≤{hops} hops, never through hub nodes with degree > {THREAD_HUB_DEGREE}"}
 
     def due_nudges(self, now: float | None = None, mark: bool = True, max_items: int = 3,
                    lang: str = "en") -> list[dict]:

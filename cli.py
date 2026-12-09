@@ -662,7 +662,7 @@ def build_parser() -> argparse.ArgumentParser:
     lp.add_argument("--json", action="store_true")
     lp.set_defaults(func=cmd_loops)
 
-    th = sub.add_parser("threads", help="group pending items into threads the graph links (shortestPath)")
+    th = sub.add_parser("threads", help="group pending items into threads linked by short graph paths that avoid hubs")
     th.add_argument("--hops", type=int, default=4)
     th.add_argument("--limit", type=int, default=30)
     th.add_argument("--json", action="store_true")

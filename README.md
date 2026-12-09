@@ -15,7 +15,7 @@ Built for the **Relate by Neo4j Hackathon**, theme *"Context, connected"*.
 | | |
 |---|---|
 | 📌 **Close tabs without fear** | One click saves every tab into the graph and closes it. Get them back later **unloaded**, in a collapsed group, so 40 tabs don't eat your RAM. |
-| 🧵 **The graph finds the real tasks** | 7 pending tabs, but `shortestPath` shows they are **2 threads + 2 loose ends**: the SQLite error, the Relate blog and the hackathon form are one story. Close a whole thread at once. |
+| 🧵 **The graph finds the real tasks** | 7 pending tabs, but paths in the graph show they are **2 threads + 2 loose ends**: the SQLite error, the Relate blog and the hackathon form are one story. Close a whole thread at once. |
 | 🕸️ **Context, connected** | Every tab stays linked to the search that led to it, the pages after it, the files you downloaded from it and your agent's notes. Downloads are the proof: `Search → Page → Page → File`. |
 | 🧠 **Memory on the nodes** | The agent writes notes, tags, projects and reminders *onto* the pages and files they're about. A new conversation finds them again. Your history stays read-only. |
 | 🔒 **Local, with a shield for cloud agents** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets, emails and blocked domains from every tool result first. |
@@ -109,14 +109,17 @@ Relate they are paths, and paths are what an agent needs to explain *why*.
 
 ### 🧵 Threads: which of my 40 tabs are the same task?
 
-Organ runs **one Cypher query over every pair of pending tabs** and joins the pairs with union-find:
+Each pending tab grows its neighbourhood in the graph, one hop at a time, with one Cypher query per hop for
+all tabs together. It **refuses to go through hubs**. Two tabs share a thread when their neighbourhoods meet
+(a path of ≤ 4 hops); union-find then joins the pairs.
 
 ```cypher
-UNWIND $pairs AS pr
-MATCH (a:Page {url: pr[0]}), (b:Page {url: pr[1]})
-MATCH p = shortestPath((a)-[:NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES*..4]-(b))
-WHERE ALL(n IN nodes(p)[1..-1] WHERE COUNT { (n)--() } <= $hub)   -- a homepage or inbox proves nothing
-RETURN pr[0] AS a, pr[1] AS b, length(p) AS hops, nodes(p)[1..-1] AS via
+UNWIND $ids AS x
+MATCH (n) WHERE id(n) = x
+MATCH (n)-[:NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES]-(m)
+WITH x, m, COUNT { (m)--() } AS deg
+WHERE deg <= $hub                      -- google.com or your inbox link to everything: they prove nothing
+RETURN DISTINCT x, id(m) AS id, labels(m)[0] AS kind, coalesce(m.url, m.uid, m.term, m.name) AS key
 ```
 
 <p align="center"><img src="docs/graph-thread.png" width="760" alt="Viewer: the agent's group_open_loops step lights up the chain SQLite error → search → Relate blog → hackathon page → Devpost form and Cypher docs"></p>
@@ -128,9 +131,11 @@ are three separate tabs, opened days apart. The graph shows one story behind the
 - you read *Meet Relate by Neo4j*, found the hackathon, and from it opened both the form and the docs.
 
 A bookmark folder, a to-do list or a vector index has no way to know that. The degree filter is what makes this work
-on real history: without it, every tab that ever passed through `google.com` would be "related".
-**15 ms** on the demo; **~50 ms for 33 pending tabs (528 pairs) on a 42 000-page graph**, with no false threads
-among the random noise.
+on real history: without it, every tab that ever passed through `google.com` would be "related". The first
+version used `shortestPath` over every pair and filtered hubs *afterwards*. On a real history with hubs it ran for
+minutes, because the search wandered through `google.com` before the filter could discard it. Pruning while
+expanding bounds the work: **0.24 s for 22 pending tabs on a 42 000-page graph with three 4 000-link hubs**. All
+the tabs were also hung off those hubs, and they still form only the real threads.
 
 ### 🔍 Where did this come from? (`Search → Page → File`)
 
@@ -165,7 +170,7 @@ yet. The memory layer is separate from history; agents can't modify history (rea
 | Question to the agent | Bookmarks / flat SQL | Organ on Relate |
 |---|---|---|
 | *"I closed 40 tabs. What matters?"* | 40 forgotten URLs | Loops ranked by kind and staleness, each with the search, downloads and notes that explain it |
-| *"Which of these are the same task?"* | Can't tell | Threads via `shortestPath` over all pairs, with the linking chain |
+| *"Which of these are the same task?"* | Can't tell | Threads: paths of ≤ 4 hops that avoid hubs, with the linking chain |
 | *"Where did `relate-cli.tar.gz` come from?"* | A filename and a download URL | `Search → blog → docs → releases → file`, found even by searching "neo4j" |
 | *"How is Inkpath related to Relate?"* | Invisible | 5-hop chain across sessions 48 h apart |
 | *"Remember this for my project"* | Lost in chat history | Stored on the node; comes back in later answers, with suggestions |
@@ -177,7 +182,8 @@ agent connections and keeps writes transactional.
 Cypher features used:
 - `MERGE` upserts in `UNWIND` batches inside one transaction, and uniqueness constraints;
 - variable-length paths with a per-hop time predicate (`ALL(i IN range(...))`);
-- `shortestPath` over four relationship types in either direction, with a `COUNT {}` subquery filter;
+- `shortestPath` over three relationship types in either direction (`find_connection`);
+- neighbourhood expansion with a `COUNT {}` degree subquery that prunes hubs (threads);
 - list comprehensions over `nodes(path)` / `relationships(path)`, and pattern predicates;
 - Relate's **read-only connections** as the security boundary for agent-written Cypher.
 
@@ -333,7 +339,7 @@ Every command works on the demo too: `./organ --db demo/demo.rl threads`.
 | `view [--query TOPIC] [--out FILE] [--max-stories 60] [--agent-trace FILE] [--no-open]` | Export the zero-CDN interactive viewer (one story per browsing session). `--agent-trace` adds a replay of a recorded agent session. |
 | `demo [--no-open]` | Rebuild `demo/demo_History`, `demo/demo.rl` and `demo/index.html` (viewer + scripted agent replay). See [`demo/README.md`](demo/README.md). |
 | `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
-| `threads [--hops 4] [--json]` | Pending tabs grouped into threads by `shortestPath`, with the chain that links each thread. |
+| `threads [--hops 4] [--json]` | Pending tabs grouped into threads by short graph paths that avoid hubs, with the chain that links each thread. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
 | `install-mcp [--client claude\|cursor\|codex] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop, Cursor or Codex CLI MCP config using the current Python and absolute paths — preserves existing servers. |
@@ -417,7 +423,7 @@ database, and `"--read-only"` after it to disable the memory tools.
 | `annotate(target, note, tags, project)` ✍️ | Save a note / tags / project membership about a page or file. |
 | `forget_annotation(...)` ✍️ | Remove a note, tag or project. Never touches history. |
 | `list_open_loops(kind)` | *What was I in the middle of? What can I close?* Saved/closed tabs and reminders, ranked by importance and staleness, each with a ready-made nudge and its graph context. Also course / form / cart pages from recent history, with one `ask_user` question when it can't know what matters. |
-| `group_open_loops(max_hops)` | *Which of these are the same task?* Threads of pending items linked by `shortestPath` (hubs skipped), each with its name, items and the linking chain. |
+| `group_open_loops(max_hops)` | *Which of these are the same task?* Threads of pending items linked by short graph paths that never cross a hub, each with its name, items and the linking chain. |
 | `remind_me(target, text, when)` ✍️ | Schedule a reminder about a page or file (`tomorrow`, `in 2h`, `en 3d`, ISO). The extension shows it as a notification. |
 | `resolve_loop(loop_id, action)` ✍️ | Mark a loop done, or snooze it. |
 
@@ -511,7 +517,7 @@ history candidates 0.15 s, `trace_research_session` with Spanish→English expan
 "What led to this page" is anchored at the known page and walked backwards
 (`(p {url})<-[:NAVIGATED_TO*1..3]-(a)`): written the forward way, Relate's planner expands from every page
 (≈350 ms per call at this size, ≈1 ms anchored; same results on 325 pages compared). Threads for 33 pending tabs
-(528 pairs, one query) take ≈50 ms on a 42 000-page graph.
+take ≈0.4 s on a 42 000-page graph with 4 000-link hubs.
 
 
 ## Limitations

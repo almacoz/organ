@@ -156,9 +156,16 @@ def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0
         import threading
         threading.Thread(target=_sync_loop, name="organ-sync", daemon=True).start()
     print(f"BrowserGraph bridge on http://127.0.0.1:{port}  (Ctrl+C to stop)", file=sys.stderr)
+    # Requests run in a worker thread so Ctrl+C always works: a query busy inside Relate's native code
+    # can't receive the signal, but the main thread can, and then exits without waiting for it.
+    import os
+    import threading
+    worker = threading.Thread(target=httpd.serve_forever, name="organ-bridge", daemon=True)
+    worker.start()
     try:
-        httpd.serve_forever()
+        while worker.is_alive():
+            worker.join(0.5)
     except KeyboardInterrupt:
-        pass
-    finally:
-        httpd.server_close()
+        print("\nOrgan bridge stopped.", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(0)
