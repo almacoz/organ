@@ -2,7 +2,7 @@
 importScripts("i18n.js", "api.js");
 
 const SNAPSHOT_MIN = 10;   // keep the graph's view of open tabs fresh
-const NUDGE_MIN = 30;      // ask the bridge what deserves a reminder
+const NUDGE_MIN = 5;       // ask the bridge what deserves a reminder (cheap: ~6 ms; daily caps live server-side)
 
 function schedule() {
   chrome.alarms.create("snapshot", { delayInMinutes: 0.2, periodInMinutes: SNAPSHOT_MIN });

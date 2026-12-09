@@ -168,3 +168,4 @@ showReopen();
 
 countTabs();
 refresh();
+ask("nudgeNow");   // a reminder that just came due shows up now, not at the next poll

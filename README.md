@@ -1,227 +1,253 @@
 # Organ
 
-**Your browsing history as a local graph your AI agent can reason over and remember in.**
+**Close your 40 tabs. Your agent remembers why you had them, and where they led.**
 
-> *"Where did I download that invoice from?"* · *"What did I search before I found that fix?"* ·
-> *"What was I doing yesterday afternoon?"* · *"How is this paper related to that repo?"* ·
-> *"I just closed my 40 tabs — what did I leave unfinished?"*
+Organ saves your open tabs and your Chrome / Brave / Edge history into a **local graph built on
+[Relate by Neo4j](https://relatedb.ai)** (embedded Neo4j: one `.rl` file, Cypher, no server). Your AI agent
+(Claude Desktop, Cursor, Codex, or a fully offline Ollama model) reads that graph through
+[MCP](https://modelcontextprotocol.io). It can tell you what you left pending, which tabs are really the same
+task, and where every download came from. It can remind you tomorrow, and remember what you told it.
 
-Organ turns Chrome / Brave / Edge history into a property graph stored in a single file with
-[**Relate by Neo4j**](https://relatedb.ai) (an embedded, open-source graph database queried with Cypher)
-and exposes it to Claude Desktop, Claude Code, Cursor or any other agent through
-[MCP](https://modelcontextprotocol.io): 14 tools, 4 prompts and a schema resource. A small browser extension lets you
-**save and close all your tabs** into the same graph and get reminded of what you left pending.
+Built for the **Relate by Neo4j Hackathon**, theme *"Context, connected"*.
 
-Built for the **Relate by Neo4j Hackathon** — theme *"Context, connected"*.
+<p align="center"><img src="docs/popup-threads.png" width="620" alt="The extension: 7 pending tabs grouped by the graph into 2 threads, each with the chain of pages that links them"></p>
 
-- 🔒 **Local by design** – the graph is one file on your disk, queried in-process; sync, MCP server and extension
-  bridge all run on your machine, with no account and no Organ server. With the bundled Ollama chat, *nothing*
-  leaves the computer. With a cloud agent (Claude), only the tool results it asks for are sent, after a privacy
-  firewall strips secrets and blocked domains ([Privacy](#privacy)).
-- 🕸️ **Connected, not just stored** – the answer to most "where did this come from?" questions lives in the **links between** rows: search → page → page → download.
-- 🧠 **Agents can remember** – a separate memory layer (notes, tags, projects) lets the agent save what it learned *on top of* the graph, and that memory comes back in later answers. Your history itself stays read-only.
-- 📌 **Close your tabs without fear** – the extension saves every open tab into the graph, closes them, and later
-  nudges you ("you didn't finish module 3 of the cert", "you had a cart open for 3 days") — each reminder knows
-  *why* you had the tab open: the search that led there, what you downloaded from it, your notes.
-- 🪶 **Light** – one `.rl` file, two dependencies, standard-library HTTP bridge.
+| | |
+|---|---|
+| 📌 **Close tabs without fear** | One click saves every tab into the graph and closes it. Get them back later **unloaded**, in a collapsed group, so 40 tabs don't eat your RAM. |
+| 🧵 **The graph finds the real tasks** | 7 pending tabs, but `shortestPath` shows they are **2 threads + 2 loose ends**: the SQLite error, the Relate blog and the hackathon form are one story. Close a whole thread at once. |
+| 🕸️ **Context, connected** | Every tab stays linked to the search that led to it, the pages after it, the files you downloaded from it and your agent's notes. Downloads are the proof: `Search → Page → Page → File`. |
+| 🧠 **Memory on the nodes** | The agent writes notes, tags, projects and reminders *onto* the pages and files they're about. A new conversation finds them again. Your history stays read-only. |
+| 🔒 **Local, with a shield for cloud agents** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets, emails and blocked domains from every tool result first. |
+
+## One-step install
+
+```bash
+git clone https://github.com/almacoz/organ && cd organ
+./setup.sh                 # macOS / Linux. Add --demo to try it without touching your real history
+```
+
+`setup.sh` creates `.venv` and installs the two dependencies (`relate-db`, `mcp`). It builds the demo graph and
+creates an `./organ` launcher, then asks three yes/no questions:
+- import your browser history (stays in `~/.browsergraph/`)?
+- register the MCP server in Claude Desktop / Cursor / Codex?
+- (macOS) start the extension bridge at login?
+
+Last step, 30 seconds: `chrome://extensions` → **Developer mode** → **Load unpacked** → the `extension/` folder.
+
+No install at all: open [`demo/index.html`](demo/index.html) → 🤖 **Agent** tab → ▶ **Play**.
+
+<details><summary>Windows / manual install</summary>
+
+```bash
+python -m venv .venv && .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python cli.py demo                                       # demo graph + viewer with the agent replay
+python cli.py sync                                       # your real history (every Chromium profile found)
+python cli.py install-mcp --client claude                # or cursor / codex
+python cli.py serve --sync-every 15m                     # bridge for the extension; keep it running
+```
+Requires Python 3.10+. `relate-db` ships wheels for Linux x86-64/arm64, macOS and Windows x86-64.
+</details>
 
 ---
 
-## Use case (why a graph?)
+## 1. Close your tabs without fear
 
-Browsers already record *which visit opened which* (`visits.from_visit`), *which page started each download*
-and *which search produced which results page*. In SQL, "how did I end up on that download page?" is a
-recursive self-join you'd have to write and tune by hand. As a graph it's one pattern:
+Forty open tabs are forty things you're afraid to forget. The extension ([`extension/`](extension/)) turns each one
+into an **open loop**: a small state machine stored in the graph as `(:Tab)-[:SHOWS]->(:Page)`.
 
-```cypher
-(:Search)-[:RESULTED_IN]->(:Page)-[:NAVIGATED_TO]->(:Page)-[:NAVIGATED_TO]->(:Page)-[:DOWNLOADED]->(:File)
-```
-
-An agent gets the *story* (search → article → docs → release page → file), not a pile of URLs — it can find a
-downloaded file by searching for a page you visited three hops earlier, find the shortest chain between two
-things you saw days apart, and save notes that later show up next to the right file.
-
-### 1. Reconstructing how you got there (`Search → Page → File` + Agent Memory)
-
-```mermaid
-flowchart LR
-    S["Search: sqlite database is locked"] -->|RESULTED_IN| P1["Page: Google Results"]
-    P1 -->|NAVIGATED_TO| P2["Page: Stack Overflow"]
-    P2 -->|NAVIGATED_TO| P3["Page: aiosqlite · PyPI"]
-    P3 -->|DOWNLOADED| F1["File: aiosqlite.whl"]
-    N1["Note: Fix was enabling WAL"] -.->|ABOUT| P2
-    T1["Tab: Parked open loop"] -.->|SHOWS| P2
-```
-
-### 2. Bridging sessions days apart (`find_connection` via `shortestPath`)
-
-Even when two items belong to separate sessions **48 hours apart**, Cypher `shortestPath` walks across shared nodes in milliseconds — something flat keyword search or vector RAG alone cannot infer:
-
-```mermaid
-flowchart LR
-    subgraph S1["Session A (Day 1)"]
-        A4["Page: Why we moved to an embedded graph"] -->|NAVIGATED_TO| A3["Page: inkpath/inkpath"]
-        A3 -->|NAVIGATED_TO| A2["Page: Release v0.9.0"]
-        A2 -->|DOWNLOADED| A1["File: Inkpath-0.9.0-arm64.dmg"]
-    end
-    subgraph S2["Session B (48 h later)"]
-        B1["Page: Meet Relate by Neo4j"] -->|NAVIGATED_TO| B2["Page: Relate Docs"]
-    end
-    A4 -->|NAVIGATED_TO| B1
-```
-
-| Question an AI agent gets | Flat SQL / Bookmark list | Organ + Relate Graph |
-|---|---|---|
-| *"Where did `relate-cli.tar.gz` come from?"* | Only knows the filename & download URL | Walks `Search → Blog → Docs → Releases → File` (and even finds it if you search `"neo4j"`) |
-| *"How is Inkpath related to Relate?"* | Invisible across unrelated rows | 5-hop `shortestPath` across sessions 48 h apart |
-| *"I closed 40 tabs — what matters?"* | Plain list of forgotten URLs | State machine linked to the search, downloads & notes that explain *why* each tab existed |
-| *"Remember this for my Q4 project"* | Isolated note in chat history | Persisted in Relate's memory layer + graph suggests related pages (`suggested_additions`) |
-
-## What an agent does with it
-
-Tool calls recorded from the MCP server running on [`demo/demo.rl`](demo/demo.rl) (results trimmed):
-
-```text
-User: I fixed a "database is locked" error a few days ago. What did I search and where did it lead?
-
-→ find_searches(keyword="database locked")
-  🔍 "sqlite database is locked python" → Google results → Python SQLite: database is locked - Stack Overflow
-     → sqlite3 — DB-API 2.0 interface → Write-Ahead Logging
-  🔍 "sqlite database is locked python" → … → Stack Overflow → aiosqlite · PyPI → Download files
-  ⬇ aiosqlite-0.21.0-py3-none-any.whl
-
-User: Right, the fix was enabling WAL. Remember that.
-
-→ annotate(target="https://stackoverflow.com/questions/2740806/python-sqlite-database-is-locked",
-           note="Fix was enabling WAL", tags=["sqlite"])
-  saved: note_id b4a3…, tags ["sqlite"]
-
-(next conversation)
-User: What was I reading about database locks?
-
-→ trace_research_session(keyword="database is locked")
-  ← 🔍 "sqlite database is locked python" → Google results → «Stack Overflow question»
-  → «Stack Overflow question» → sqlite3 docs → Write-Ahead Logging
-  agent_memory: notes ["Fix was enabling WAL"], tags ["sqlite"]
-```
-
-```text
-User: What was I doing yesterday?
-
-→ what_was_i_doing(start="yesterday", end="today")
-  1 session, 6.6 min, google.com / relatedb.ai / github.com
-  🔍 "relate cypher shortestpath"
-  Google results → Cypher support - Relate docs → shortestPath with relationship filters · Issue #212 → Stack Overflow
-
-User: How is the Inkpath app I installed related to Relate?
-
-→ find_connection(a="Inkpath-0.9.0", b="Relate - embedded graph database")
-  5 hops, spanning 48 h (across sessions):
-  📄 Inkpath-0.9.0-arm64.dmg ← Release v0.9.0 ← inkpath/inkpath ← Why we moved our notes app to an embedded graph
-     → Meet Relate by Neo4j → Relate - embedded graph database
-```
-
-## Close your tabs without fear (browser extension)
-
-Forty open tabs are forty things you're afraid to forget. The extension in [`extension/`](extension/) turns them into
-**open loops** — a lightweight **state machine anchored directly to your browsing graph**, so you can close every tab without losing *why* you had it open:
+1. **Save & close all.** Every tab goes to the local bridge (`127.0.0.1:47811`) and becomes a *parked* `(:Tab)`.
+   Only the tabs the bridge confirms it saved are closed. Pinned tabs, tabs playing audio and tabs whose URL holds
+   a secret token stay open. You land on a page with everything pending.
+2. **Get them back without killing your Mac.** *↺ Reopen the N I closed* (or *↗ Open these 3* on a thread) brings
+   the tabs back in one **collapsed tab group, unloaded** (`chrome.tabs.discard`). They use memory only when you
+   click one. At most 4 load at a time, and each is unloaded only after Chrome commits its URL; discarding earlier
+   loses the URL, which an end-to-end test caught. *🧹 Free memory* does the same to tabs you already have open.
+3. **Threads, from the graph.** Pending tabs that a short path links (same search, same session, same project) are
+   shown as one thread, with the chain that links them. *✓ Whole thread done* closes the task, not just a tab.
+4. **The agent schedules, the extension delivers.** *"Remind me tomorrow about the cert, the exam is Friday"* →
+   `remind_me` writes a `(:Reminder)` on that page; when it's due you get a desktop notification. Without reminders,
+   simple rules nudge important tabs you haven't looked at (carts, courses and forms after 1 day). Nudges are capped
+   at 3 a day plus one digest. Reading and video untouched for 30 days are archived instead of piling up.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> open : Active browser tab
-    open --> parked : Extension "Save & close all"
-    parked --> nudged : Idle threshold or Agent remind_me()
-    nudged --> snoozed : Snooze (1d / 3d / 7d)
-    snoozed --> nudged : Snooze expires
-    nudged --> done : Finished or resolve_loop("done")
-    parked --> done : Marked done
-    parked --> archived : 30d untouched (reading / video)
-    done --> [*]
-    archived --> [*]
+    [*] --> open : tab in the browser
+    open --> parked : "Save & close all"
+    parked --> nudged : idle rule or remind_me()
+    nudged --> snoozed : snooze
+    snoozed --> nudged : snooze expires
+    nudged --> done : done / resolve_loop
+    parked --> done : done (or whole thread done)
+    parked --> archived : 30 days untouched (reading / video)
 ```
 
-Why does a **graph** make this state machine far more useful than a bookmark folder or a to-do list? Because every `(:Tab)` state stays connected to its `(:Page)`, the `(:Search)` that led there, any `(:File)` you downloaded, and any `(:Note)` your agent saved. When a `parked` tab transitions to `nudged` two days later, Organ doesn't just show a bare URL — it surfaces the full context (*"you reached this Stack Overflow page after searching `sqlite database is locked` and downloaded `aiosqlite.whl`"*).
+English by default; Spanish when the browser is in Spanish (extension, notifications, viewer and agent replies).
 
-### Local-first architecture & two-layer privacy firewall
+---
+
+## 2. Why Neo4j / Relate: four things a table can't do
+
+A browser already records *which visit opened which* (`visits.from_visit`), *which page started each download* and
+*which search produced which results page*. In SQL those are recursive self-joins you write and tune by hand. In
+Relate they are paths, and paths are what an agent needs to explain *why*.
+
+### 🧵 Threads: which of my 40 tabs are the same task?
+
+Organ runs **one Cypher query over every pair of pending tabs** and joins the pairs with union-find:
+
+```cypher
+UNWIND $pairs AS pr
+MATCH (a:Page {url: pr[0]}), (b:Page {url: pr[1]})
+MATCH p = shortestPath((a)-[:NAVIGATED_TO|DOWNLOADED|RESULTED_IN|INCLUDES*..4]-(b))
+WHERE ALL(n IN nodes(p)[1..-1] WHERE COUNT { (n)--() } <= $hub)   -- a homepage or inbox proves nothing
+RETURN pr[0] AS a, pr[1] AS b, length(p) AS hops, nodes(p)[1..-1] AS via
+```
+
+<p align="center"><img src="docs/graph-thread.png" width="760" alt="Viewer: the agent's group_open_loops step lights up the chain SQLite error → search → Relate blog → hackathon page → Devpost form and Cypher docs"></p>
+
+In the demo, the Stack Overflow tab about *"database is locked"*, the Cypher docs and the Devpost submission form
+are three separate tabs, opened days apart. The graph shows one story behind them:
+- you hit the SQLite lock;
+- you searched *"sqlite alternative embedded graph database"*;
+- you read *Meet Relate by Neo4j*, found the hackathon, and from it opened both the form and the docs.
+
+A bookmark folder, a to-do list or a vector index has no way to know that. The degree filter is what makes this work
+on real history: without it, every tab that ever passed through `google.com` would be "related".
+**15 ms** on the demo; **~50 ms for 33 pending tabs (528 pairs) on a 42 000-page graph**, with no false threads
+among the random noise.
+
+### 🔍 Where did this come from? (`Search → Page → File`)
 
 ```mermaid
 flowchart LR
-    subgraph LocalInputs["Your Machine (100% Local)"]
-        CH["Chrome / Brave / Edge History"]
-        EXT["Browser Extension (Open Loops)"]
-    end
-
-    P1["privacy.py (Ingestion Filter + URL Redaction)"]
-    RL[("Relate Store (.rl): Read-Only History + Writable Memory")]
-    P2["privacy.py (Outbound Agent Firewall)"]
-
-    subgraph Consumers["Agents & Visual Explorer"]
-        MCP["Claude Desktop / Cursor / Codex (MCP)"]
-        OLL["Local Ollama Agent (cli.py chat)"]
-        UI["Offline Whiteboard Viewer (Miro-style HTML)"]
-    end
-
-    CH -->|sync.py| P1
-    EXT -->|"127.0.0.1 (server.py)"| P1
-    P1 --> RL
-    RL --> P2
-    P2 --> MCP
-    P2 --> OLL
-    RL --> UI
+    S["🔍 sqlite database is locked python"] -->|RESULTED_IN| P1["Google results"]
+    P1 -->|NAVIGATED_TO| P2["Stack Overflow"]
+    P2 -->|NAVIGATED_TO| P3["aiosqlite · PyPI"]
+    P3 -->|DOWNLOADED| F1["📄 aiosqlite.whl"]
+    N1["🧠 Note: fix was enabling WAL"] -.->|ABOUT| P2
+    T1["📌 Tab: parked"] -.->|SHOWS| P2
 ```
 
-1. **Save & close.** One click sends every open tab (URL, title, when you last looked at it) to the local bridge,
-   which stores it as a `(:Tab)` linked to its `(:Page)` and marks it *parked*; only the tabs the bridge confirms
-   are closed. Pinned tabs and tabs playing audio stay open. You land on a page listing what's pending, grouped by
-   kind (🎓 courses, 🛒 purchases, 📝 forms, 🛠 work, 📖 reading, ▶️ video).
-2. **Context from the graph.** Each loop is joined with your history: the search that led to it (same session),
-   the page before it, the files you downloaded from it, and the agent's notes.
-3. **The agent schedules, the extension delivers.** Ask your agent *"remind me about the cert tomorrow, the exam is
-   on Friday"* → `remind_me` stores a `(:Reminder)` in the graph; when it's due the extension shows a desktop
-   notification (Open / Done). Without any reminder, simple rules nudge you about important tabs you haven't looked at
-   in a while (purchases, courses, forms after 1 day; work after 2; reading/video after 3), at most once a day each.
-4. **Quiet by design.** Reminders you asked for always arrive; rule-based nudges are capped at 3 a day, after which
-   you get a single daily digest (*"12 things pending: 🎓 1 course, 📖 6 reading…"*). Reading, video and other loops
-   untouched for 30 days are archived instead of piling up forever.
-5. **Undo and memory relief.** *Reopen the N I closed* restores the last batch exactly; *Free memory* unloads
-   background tabs (`chrome.tabs.discard`) without closing anything, for when you're not ready to let go.
+`find_file_origin`, `trace_research_session` and `find_searches` walk variable-length paths with a **session
+predicate**: each hop must happen after the previous one and within 30 minutes, so a link you also clicked 40 days
+ago is not glued into today's story (see [below](#the-session-predicate-why-results-are-trustworthy)). It even
+finds a file by a page you saw three hops *before* downloading it: ask for "neo4j", get `relate-cli.tar.gz`.
 
-The extension, the notifications and the viewer follow your browser's language: English by default, Spanish when
-the browser is in Spanish.
+### 🌉 Bridges across days (`find_connection`)
+
+*"How is the Inkpath app I installed related to Relate?"* → `shortestPath` finds a 5-hop chain across two sessions
+48 hours apart: `Inkpath.dmg ← release ← repo ← blog post → Meet Relate → Relate`. Flat keyword search or RAG
+over page text can't infer a link that exists only in your clicks.
+
+### 🧠 Memory on the nodes
+
+`annotate` hangs `(:Note)`, `(:Tag)` and `(:Project)` nodes on the exact page or file they're about, and
+`remind_me` does the same with a `(:Reminder)`. Every later answer that touches that node brings the note
+back. `recall(project=…)` also returns `suggested_additions`: pages the graph links to the project that aren't in it
+yet. The memory layer is separate from history; agents can't modify history (read-only connections, below).
+
+| Question to the agent | Bookmarks / flat SQL | Organ on Relate |
+|---|---|---|
+| *"I closed 40 tabs. What matters?"* | 40 forgotten URLs | Loops ranked by kind and staleness, each with the search, downloads and notes that explain it |
+| *"Which of these are the same task?"* | Can't tell | Threads via `shortestPath` over all pairs, with the linking chain |
+| *"Where did `relate-cli.tar.gz` come from?"* | A filename and a download URL | `Search → blog → docs → releases → file`, found even by searching "neo4j" |
+| *"How is Inkpath related to Relate?"* | Invisible | 5-hop chain across sessions 48 h apart |
+| *"Remember this for my project"* | Lost in chat history | Stored on the node; comes back in later answers, with suggestions |
+
+**How it uses Relate.** Mode `single-file` (`.rl`). History is personal and local, and agents query it on and
+off: one file needs no server, survives restarts, is trivial to back up or delete, allows concurrent read-only
+agent connections and keeps writes transactional.
+
+Cypher features used:
+- `MERGE` upserts in `UNWIND` batches inside one transaction, and uniqueness constraints;
+- variable-length paths with a per-hop time predicate (`ALL(i IN range(...))`);
+- `shortestPath` over four relationship types in either direction, with a `COUNT {}` subquery filter;
+- list comprehensions over `nodes(path)` / `relationships(path)`, and pattern predicates;
+- Relate's **read-only connections** as the security boundary for agent-written Cypher.
+
+---
+
+## 3. Local by design, with a shield for cloud agents
+
+```mermaid
+flowchart LR
+    subgraph Mac["Your machine"]
+        CH["Chrome / Brave / Edge History"] -->|sync.py| F1["privacy.py: drop blocked domains, redact URL secrets"]
+        EXT["Extension"] -->|"127.0.0.1 only"| F1
+        F1 --> RL[("Relate .rl file: history (read-only) + agent memory")]
+        RL --> OLL["Ollama agent (cli.py chat)"]
+        RL --> F2["privacy.py: outbound shield"]
+        RL --> UI["Offline viewer (one HTML file)"]
+    end
+    F2 -->|"only the tool results the agent asked for"| CLOUD["Claude / Cursor / Codex"]
+```
+
+| Data | Where it lives / goes |
+|---|---|
+| History, downloads, searches | Copied into `~/.browsergraph/browsergraph.rl`, a local Relate file. Never uploaded. Organ makes no network requests. |
+| Open tabs | Extension → `127.0.0.1:47811` only. The bridge rejects web pages, other hosts and CORS (tested). |
+| Notes, tags, reminders | The same local `.rl` file. |
+| Answers with **Ollama** (`./organ chat`) | The model runs on your machine: **nothing leaves the computer**. |
+| Answers with **Claude / Cursor / Codex** | The client sends *the tool results it requested* to its model provider, after the shield below. |
+
+**The shield** ([`privacy.py`](privacy.py)) works at two boundaries: when history is stored (`sync`, saved tabs) and
+on **every MCP response**, `run_cypher` included:
+- **Blocked domains** never enter the graph, and are masked if already there. Defaults: password managers, banks
+  and payment portals, `localhost` / LAN hosts. Add your own: `./organ privacy block mail.google.com web.whatsapp.com`.
+- **Secrets** are replaced with `REDACTED`: OAuth `?code=`, reset and magic-link tokens, signed S3/GCS URLs,
+  `?api_key=`, plus `sk-…`, `ghp_…`, `AKIA…`, JWTs. Tabs whose URL had to be redacted are never closed, because
+  they couldn't be reopened.
+- **Personal data**: email addresses become `[REDACTED_EMAIL]`, your home path becomes `~`, and invisible
+  zero-width / BiDi characters (a prompt-injection trick) are stripped.
+- **Untrusted text stays data**: the server tells the agent that titles, URLs and file names are written by websites,
+  to call write tools only when the user asked, and never to try to recover `REDACTED` values.
+
+**Which agent?** Claude Desktop gives the best conversation, with the shield in front. `./organ chat` uses Ollama
+(e.g. `qwen2.5:7b`) and is the fully offline option. Small local models are weaker, so the chat lays out the pending
+list in code, numbers it, and understands replies like *"3 is done, 4 on Friday"*.
+
+---
+
+## What an agent does with it
+
+Tool calls recorded from the MCP server on [`demo/demo.rl`](demo/demo.rl) (trimmed):
 
 ```text
-User: I closed all my tabs with the extension. What did I leave unfinished?
+User: I closed all my tabs. What did I leave pending?
 → list_open_loops()
-  🎓 Neo4j Certified Professional – Module 3 (2 days untouched)
+  ⏰ Finish module 3 of the Neo4j certification: the exam is on Friday
+  🎓 Neo4j Certified Professional – Module 3 (2 days untouched) — 🔍 "neo4j certification"
   📝 Submit your project – Relate Hackathon | Devpost (1 day)
   🛠 Python SQLite: database is locked - Stack Overflow (2 days) — 🔍 "sqlite database is locked python"
-  📖 [2603.00123] Hierarchical graphs for vector search (6 days) — 🔍 "hnsw index paper"
-User: Remind me tomorrow, the exam is on Friday.   → remind_me(target=…, when="tomorrow")
-User: The cart, I don't need it anymore.            → resolve_loop("tab:https://www.mercadolibre.com.co/carrito", "done")
+  …
+
+User: So many tabs... which of these are actually the same task?
+→ group_open_loops()
+  8 pending items, but the graph links them into 2 threads + 3 standalone
+  🧵 Relate Hackathon: Submit your project · database is locked · Cypher support
+     ↳ Submit → Relate Hackathon → Meet Relate by Neo4j → 🔍 sqlite alternative embedded graph database → Stack Overflow
+  🧵 Neo4j certification: Module 3 · Graph databases in 10 minutes (YouTube)
+
+User: The fix for the SQLite thing was enabling WAL. Remember it.
+→ annotate(target="https://stackoverflow.com/questions/2740806/…", note="Fix was enabling WAL", tags=["sqlite"])
+
+(new conversation)
+User: What had I read about "database is locked"?
+→ trace_research_session(keyword="database is locked")
+  ← 🔍 "sqlite database is locked python" → Google → Stack Overflow → sqlite3 docs → Write-Ahead Logging
+  agent_memory: notes ["Fix was enabling WAL"], tags ["sqlite"]
+
+User: How is the Inkpath app I installed related to Relate?
+→ find_connection(a="Inkpath-0.9.0", b="Relate - embedded graph database")
+  5 hops, spanning 48 h: 📄 Inkpath-0.9.0-arm64.dmg ← Release v0.9.0 ← inkpath/inkpath
+     ← Why we moved our notes app to an embedded graph → Meet Relate by Neo4j → Relate
 ```
 
-**Install (Chrome, Edge, Brave, Arc — Windows, macOS, Linux):**
+---
 
-```bash
-python cli.py serve --sync-every 15m      # the local bridge; keep it running (also refreshes history every 15 min)
-```
-
-Then open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → pick the `extension/` folder.
-Click the extension icon → **Guardar y cerrar todo**. Ask your agent *"what did I leave pending?"*, or run
-`python cli.py loops`.
-
-**Why an extension, and why it's safe.** Reading other tabs from outside the browser needs a debugging port, which
-exposes cookies and sessions; Chrome no longer allows it on your real profile. The extension asks only for `tabs`,
-`alarms`, `notifications` and `storage`, and may only talk to `http://127.0.0.1:47811`. The bridge listens on
-127.0.0.1 only, checks the `Host` header, requires an `X-BrowserGraph` header and rejects any non-extension
-`Origin` and every CORS preflight — so a web page you visit can neither read your loops nor write to the graph
-(tested). Closing a tab loses what you had typed in an unsent form; the extension says so before closing.
-
-## How it uses Relate
-
-- **Mode:** `single-file` (`.rl`)
-- **Why this mode?** Browsing history is personal, local, and queried intermittently by a CLI or MCP agent. A single `.rl` file needs no running server, persists across restarts, is trivial to back up or delete, and supports concurrent read-only agent queries while keeping writes transactional.
-- **Cypher features used:** `MERGE`-based idempotent upserts in `UNWIND` batches inside one transaction, uniqueness constraints, variable-length paths with a per-hop time predicate (`ALL(i IN range(...))`), `shortestPath` across three relationship types in either direction, list comprehensions over `nodes(path)` / `relationships(path)`, pattern predicates (`NOT (p)-[:INCLUDES]->(y)`), and Relate's **read-only connections** as the security boundary for agent-written Cypher.
+# Reference
 
 ## Graph model
 
@@ -241,7 +267,7 @@ Agent memory layer — written only by annotate / forget_annotation
   (:Project {name, description, created_at})-[:INCLUDES {added_at}]->(:Page|:File)
 
 Open-loops layer — written by the extension bridge and remind_me / resolve_loop
-  (:Tab {url, title, kind, status: open|parked|done|gone, last_access, parked_at, snooze_until})-[:SHOWS]->(:Page)
+  (:Tab {url, title, kind, status: open|parked|done|archived|gone, last_access, parked_at, snooze_until})-[:SHOWS]->(:Page)
   (:Reminder {id, text, due_at, status: pending|sent|done})-[:ABOUT]->(:Page|:File)
 ```
 
@@ -256,8 +282,9 @@ A browser stores one edge per visit, so a popular link (`docs → releases`) can
 months. A naive variable-length path would glue unrelated days together. Every multi-hop query therefore only
 follows a chain when each hop happens **at or after the previous one and within 30 minutes of it**
 (`SESSION_GAP_SECONDS` in `db.py`). In the demo data, the same `relatedb.ai → docs` link was also clicked 40 days
-earlier; it is correctly *not* part of the recent trail (and a test checks it). `find_connection` is the one
-deliberate exception: it looks for links *across* sessions and reports whether the chain is `single_session`.
+earlier; it is correctly *not* part of the recent trail (and a test checks it). `find_connection` and threads are the
+deliberate exceptions: they look for links *across* sessions (`find_connection` reports whether the chain is
+`single_session`; threads skip hub nodes instead).
 
 ```cypher
 -- find_file_origin (from db.py)
@@ -274,37 +301,12 @@ WHERE ALL(i IN range(0, size(rs) - 2)
 RETURN f.filename, src.url, [n IN nodes(path) | n.title] AS trail
 ```
 
----
-
-## Quick start
-
-Requires **Python 3.10+** (tested on 3.10 and 3.12; `relate-db` 1.5–1.6; wheels for Linux x86-64/arm64, macOS, Windows x86-64).
-
-```bash
-git clone https://github.com/almacoz/organ && cd organ
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-
-# One command: rebuild the fake-history demo and open the viewer with a replayed agent session
-python cli.py demo                                               # then: 🤖 Agente tab → ▶ Reproducir
-
-# Or query the pre-built demo store directly (touches nothing of yours):
-python cli.py --db demo/demo.rl ask invoice                      # where did this file come from?
-python cli.py --db demo/demo.rl ask neo4j                        # finds a file via its session trail
-python cli.py --db demo/demo.rl ask "sqlite locked" --mode search
-python cli.py --db demo/demo.rl timeline --start 7d
-python cli.py --db demo/demo.rl connect "Inkpath-0.9.0" "Relate - embedded graph database"
-python cli.py --db demo/demo.rl cypher "MATCH (s:Search) RETURN s.term"
-python cli.py --db demo/demo.rl view --out /tmp/demo.html        # interactive offline graph viewer
-
-# Then on your real browsers (Chrome, Brave, Chromium, Edge; every profile found):
-python cli.py sync
-python cli.py ask "invoice"
-```
-
-Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` or `BROWSERGRAPH_DB`.
-
 ### CLI
+
+`./organ <command>` (written by `setup.sh`) is the same as `python cli.py <command>` inside `.venv`.
+Default database: `~/.browsergraph/browsergraph.rl`; override with `--db PATH` or `BROWSERGRAPH_DB`.
+Every command works on the demo too: `./organ --db demo/demo.rl threads`.
+
 
 | Command | What it does |
 |---|---|
@@ -317,6 +319,7 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 | `view [--query TOPIC] [--out FILE] [--max-stories 60] [--agent-trace FILE] [--no-open]` | Export the zero-CDN interactive viewer (one story per browsing session). `--agent-trace` adds a replay of a recorded agent session. |
 | `demo [--no-open]` | Rebuild `demo/demo_History`, `demo/demo.rl` and `demo/index.html` (viewer + scripted agent replay). See [`demo/README.md`](demo/README.md). |
 | `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
+| `threads [--hops 4] [--json]` | Pending tabs grouped into threads by `shortestPath`, with the chain that links each thread. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
 | `install-mcp [--client claude\|cursor\|codex] [--trace FILE] [--read-only] [--uninstall]` | Auto-register (or remove) Organ in Claude Desktop, Cursor or Codex CLI MCP config using the current Python and absolute paths — preserves existing servers. |
@@ -326,6 +329,8 @@ Default database: `~/.browsergraph/browsergraph.rl`. Override with `--db PATH` o
 ---
 
 ## Connect your agent (MCP)
+
+`setup.sh` does this for you; by hand:
 
 Run `python cli.py sync` at least once first (or point `--db` at `demo/demo.rl`).
 
@@ -397,24 +402,13 @@ database, and `"--read-only"` after it to disable the memory tools.
 | `recall(query, tag, project)` | What the agent saved, plus `suggested_additions`: items the graph links to a project that aren't in it yet. |
 | `annotate(target, note, tags, project)` ✍️ | Save a note / tags / project membership about a page or file. |
 | `forget_annotation(...)` ✍️ | Remove a note, tag or project. Never touches history. |
-| `list_open_loops(kind)` | *What was I in the middle of? What can I close?* Saved/closed tabs and reminders, ranked by importance and staleness, each with a ready-made nudge and its graph context. |
+| `list_open_loops(kind)` | *What was I in the middle of? What can I close?* Saved/closed tabs and reminders, ranked by importance and staleness, each with a ready-made nudge and its graph context. Also course / form / cart pages from recent history, with one `ask_user` question when it can't know what matters. |
+| `group_open_loops(max_hops)` | *Which of these are the same task?* Threads of pending items linked by `shortestPath` (hubs skipped), each with its name, items and the linking chain. |
 | `remind_me(target, text, when)` ✍️ | Schedule a reminder about a page or file (`tomorrow`, `in 2h`, `en 3d`, ISO). The extension shows it as a notification. |
 | `resolve_loop(loop_id, action)` ✍️ | Mark a loop done, or snooze it. |
 
 **Prompts:** `reconstruct_research(topic)`, `where_did_this_come_from(filename)`, `daily_review(day)`, `morning_nudge()`.
 **Resource:** `browsergraph://schema`.
-
-### Safety & Privacy Firewall
-
-Every piece of data passes through [`privacy.py`](privacy.py) at two boundaries — **on ingestion** (`sync`) and **on outbound MCP responses** (`sanitize_for_agent` in `mcp_server.py`, covering all 14 tools including `run_cypher`):
-
-- **Sensitive domains blocked by default:** password managers (`1password.com`, `bitwarden.com`, …), banking/payment portals, and private/LAN hosts (`localhost`, `127.0.0.1`, `192.168.*`, `10.*`, `*.local`) are skipped during `sync` and masked if already present. Add your own anytime:
-  ```bash
-  python cli.py privacy block mail.google.com web.whatsapp.com
-  python cli.py privacy show
-  ```
-- **Secrets, PII & local path scrubbing before Claude sees anything:** API keys/tokens/JWTs (`sk-…`, `ghp_…`, `AKIA…`, `AIza…`, `eyJ…`), secret URL query parameters (`?token=`, `?code=`, signed S3/GCS links), email addresses (`[REDACTED_EMAIL]`), your local home path (`/Users/you/…` → `~/…`), and invisible zero-width/BiDi prompt-injection characters are automatically stripped or masked before leaving the machine.
-- **Read-only history + strict local bridge:** history is read-only for agents (enforced by Relate's `read_only=True` connection), `--read-only` hides memory-writing tools completely, and the extension bridge binds `127.0.0.1` only with custom-header + extension-origin checks.
 
 ### Safety model
 
@@ -445,9 +439,9 @@ Every piece of data passes through [`privacy.py`](privacy.py) at two boundaries 
   inbox, appears in each session instead of gluing unrelated days into one blob. Long sessions are trimmed to 30 cards,
   keeping the pages that lead to downloads or start from a search, and wrap into rows instead of one tall column.
 - Search-results pages are shown as the query (`🔍 "hnsw index paper"`).
-- Left panel: **🕘 Visitas** (sessions by day), **⬇ Descargas** (every file and where it came from) and
-  **📌 Pendientes** (saved tabs grouped by kind; click one to jump to it in its session).
-- **🤖 Agente tab**: step through an agent session — each step shows the question, the tool call and its result,
+- Left panel: **🕘 Visits** (sessions by day), **⬇ Downloads** (every file and where it came from) and
+  **📌 Pending** (saved tabs grouped by kind; click one to jump to it in its session).
+- **🤖 Agent tab**: step through an agent session — each step shows the question, the tool call and its result,
   and lights up the cards it returned. Works with the scripted demo or with a real session recorded via `mcp --trace`.
 - Keyboard: <kbd>F</kbd> centre (the selected card, if any) · <kbd>J</kbd>/<kbd>K</kbd> next/previous story ·
   <kbd>/</kbd> search · <kbd>Esc</kbd> clear selection and filters · <kbd>+</kbd>/<kbd>-</kbd> zoom.
@@ -472,14 +466,24 @@ duplicate edges.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 39 tests, ~1.5 s, all on generated fake history
+pytest -q          # 43 tests, ~2.5 s, all on generated fake history
 ```
 
-They cover session stitching, idempotent re-sync, per-history watermarks, search extraction, every read tool,
-write rejection in `run_cypher` (with and without the clause filter), the annotate → recall → forget round trip,
-session-based viewer stories, the scripted demo and recorded-trace replay, tab classification, save / park /
-closed-by-hand states, loop context from the graph, reminders and nudges (never twice in a row), the daily cap / digest
-and 30-day archiving, secret redaction in URLs, and the bridge rejecting requests from web pages.
+They cover:
+- **sync**: session stitching, idempotent re-sync, per-history watermarks, search extraction;
+- **read tools**: every one of them, plus write rejection in `run_cypher` (with and without the clause filter);
+- **agent memory**: the annotate → recall → forget round trip;
+- **open loops**: tab classification, the save / park / closed-by-hand states, loop context from the graph,
+  reminders and nudges, the daily cap, digest and 30-day archiving;
+- **threads**: grouping by graph paths, and a hub with 40 links that must *not* glue two tabs together;
+- **privacy and the bridge**: secret redaction and the privacy firewall; the bridge rejecting requests from web pages;
+- **agents and output**: the Ollama tool loop and number replies, session-based viewer stories, the scripted demo
+  and recorded-trace replay.
+
+The extension is tested end to end in headless Chrome, in English and Spanish:
+- save, close and reopen: 7/7 tabs come back grouped and unloaded, and clicking one loads the right page;
+- threads: *open these N* and *whole thread done*;
+- no console errors.
 
 ## Performance
 
@@ -492,31 +496,18 @@ On a 43 000-page / 28 000-navigation graph (the size of a real multi-profile his
 history candidates 0.15 s, `trace_research_session` with Spanish→English expansion 0.27 s, `due_nudges` 6 ms.
 "What led to this page" is anchored at the known page and walked backwards
 (`(p {url})<-[:NAVIGATED_TO*1..3]-(a)`): written the forward way, Relate's planner expands from every page
-(≈350 ms per call at this size, ≈1 ms anchored; same results on 325 pages compared).
+(≈350 ms per call at this size, ≈1 ms anchored; same results on 325 pages compared). Threads for 33 pending tabs
+(528 pairs, one query) take ≈50 ms on a 42 000-page graph.
 
-
-## Privacy
-
-Organ itself makes no network requests and never modifies your browser profile; it only reads a temporary copy of
-the History file. Where each piece of your data goes:
-
-| Data | Where it lives / goes |
-|---|---|
-| Browser history, downloads, searches | Copied once into `~/.browsergraph/browsergraph.rl` (a local Relate file). Never uploaded. |
-| Open tabs (extension) | Sent from the extension to `127.0.0.1:47811` only; the bridge rejects web pages, other hosts and CORS. |
-| Agent notes, tags, reminders | Same local `.rl` file. |
-| Answers with **Ollama** (`chat`) | Model runs on your machine: **nothing leaves the computer**. |
-| Answers with **Claude / Cursor / Codex** (MCP) | The client sends the *tool results it requested* (titles, URLs, file names) to its model provider. Before that, `privacy.py` redacts secret URL parameters and drops blocked domains (`cli.py privacy`). |
-
-The `.rl` file, `view` exports and `organ-trace*.jsonl` contain your browsing history — treat them like the History
-file itself (all git-ignored). Use `--read-only` to give an agent no write tools at all.
 
 ## Limitations
 
 - Chromium-family browsers only (Chrome, Brave, Chromium, Edge). Firefox/Safari use different schemas.
 - Loop kinds come from URL/title rules (`loops.py`), not from a model: transparent, but they will misfile some tabs.
-  The agent reads the context and can correct course with `remind_me` / `resolve_loop`.
-- Notifications need the bridge running (`serve`); the extension stays quiet (badge "off") when it isn't.
+  The agent reads the context and can correct course with `remind_me` / `resolve_loop`. Threads come from paths in
+  the graph, not from rules, so they only see links the browser recorded: two tabs about the same topic opened from
+  unrelated places stay apart.
+- Notifications need the bridge running (`serve`, or the login item `setup.sh` installs on macOS); the extension stays quiet (badge "off") when it isn't.
 - Download → page linkage depends on what the browser recorded; some downloads (`blob:` URLs, extensions, "Save as") have no origin page and are reported as such.
 - A navigation edge exists only when the browser recorded `from_visit`; typed URLs, bookmarks and new tabs start a fresh chain.
 - Sessions in `what_was_i_doing` are split purely by time (30-minute gaps), so parallel tabs in the same window of time form one session.
@@ -528,23 +519,24 @@ file itself (all git-ignored). Use `--read-only` to give an agent no write tools
 
 ```text
 organ/
-├── README.md
-├── LICENSE
-├── requirements.txt / requirements-dev.txt
-├── db.py                      # Relate wrapper: connections, schema, ALL Cypher, every query method
-├── sync.py                    # Chrome/Brave History  ->  graph (pages, navigations, searches, downloads)
-├── mcp_server.py              # FastMCP server: 14 tools, 4 prompts, 1 resource
-├── cli.py                     # sync | ask | timeline | connect | cypher | note | recall | loops | remind | serve | view | demo | mcp
-├── loops.py                   # which tabs are open loops (kind, staleness) and how to word a nudge
-├── privacy.py                 # redact secret-looking URL parameters before anything is stored
+├── setup.sh                   # one-step install: .venv, deps, demo, ./organ launcher, MCP, bridge at login
+├── db.py                      # Relate wrapper: connections, schema, ALL Cypher, every query method (threads too)
+├── sync.py                    # Chrome/Brave/Edge History  ->  graph (pages, navigations, searches, downloads)
+├── mcp_server.py              # FastMCP server: 15 tools, 4 prompts, 1 resource
+├── cli.py                     # sync | ask | timeline | connect | threads | loops | remind | serve | chat | view | demo | mcp | …
+├── loops.py                   # which tabs are open loops (kind, staleness) and how to word a nudge (en / es)
+├── privacy.py                 # the shield: blocked domains, URL secrets, emails, home paths, invisible characters
 ├── topics.py                  # Spanish ↔ English keyword variants (certificaciones → certif, course, academy)
 ├── server.py                  # 127.0.0.1 bridge for the extension (stdlib http.server)
-├── extension/                 # Manifest V3 extension: save & close tabs, pending list, notifications
+├── ollama_agent.py            # fully offline agent: Ollama tool calling, numbered lists, number replies
+├── kawaii_loader.py           # the terminal "thinking…" animation of `chat`
+├── extension/                 # Manifest V3: save & close, lazy reopen, threads, pending list, notifications
 ├── viewer.py                  # 100% local interactive HTML viewer (stories = sessions, agent replay tab)
 ├── agent_trace.py             # tool calls -> replay steps; scripted demo; `mcp --trace` recordings
 ├── tests/test_browsergraph.py
+├── docs/                      # README screenshots
 └── demo/
-    ├── README.md              # what's in the demo + 2-minute video script
+    ├── README.md              # what's in the demo + the 2-minute video script
     ├── make_demo_history.py   # fake Chrome History (with searches) for demos, tests and benchmarks
     ├── demo_tabs.json         # fake open tabs, "saved and closed" by the demo
     ├── demo.rl                # pre-built Relate store, ready to query
