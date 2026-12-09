@@ -108,7 +108,7 @@ def headline(titles: list[str]) -> str:
 #: Open tabs that are part of how you use the browser, not something left unfinished.
 _TAB_NOISE_URL = re.compile(
     r"(^|//)(www\.)?google\.[a-z.]+/?($|\?|#)|google\.[a-z.]+/(url|aclk|imgres)|googleadservices\.|doubleclick\.|"
-    r"accounts\.google\.|/(login|signin|sign-in|signup|sign-up|auth|oauth)\b|"
+    r"accounts\.google\.|(^|//)(127\.0\.0\.1|localhost):47811|/(login|signin|sign-in|signup|sign-up|auth|oauth)\b|"
     r"(^|//)(www\.)?linkedin\.com/(feed/?)?($|\?)|(^|//)(www\.)?(facebook|instagram|reddit)\.com/?($|\?)|"
     r"(^|//)(www\.)?(x|twitter)\.com/(home)?/?($|\?)|(^|//)(www\.)?youtube\.com/?($|\?)", re.I)
 _TAB_NOISE_TITLE = re.compile(r"\b(sign ?in|log ?in|sign ?up|iniciar sesi[oó]n|registrarse|inicia sesi[oó]n)\b", re.I)
