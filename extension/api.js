@@ -23,16 +23,16 @@ const TRACKABLE = /^(https?|file):/i;
 // Send every open tab to the graph. With close=true: mark them parked, then close the ones the
 // server confirmed it saved (never pinned tabs, never tabs playing audio), leaving one tab open
 // with the list of pending things.
-async function bgSnapshot(close) {
+async function bgSnapshot(close, includePinned) {
   const tabs = await chrome.tabs.query({});
   const payload = tabs
     .filter(t => t.url && TRACKABLE.test(t.url))
     .map(t => ({ url: t.url, title: t.title || "", lastAccessed: t.lastAccessed || 0,
-                 pinned: !!t.pinned, audible: !!t.audible }));
+                 pinned: !!t.pinned && !includePinned, audible: !!t.audible }));
   const res = await bgApi("/tabs", { tabs: payload, close: !!close });
   if (close) {
     const saved = new Set(res.saved || []);
-    const toClose = tabs.filter(t => t.url && !t.pinned && !t.audible && saved.has(t.url.split("#")[0]));
+    const toClose = tabs.filter(t => t.url && (includePinned || !t.pinned) && !t.audible && saved.has(t.url.split("#")[0]));
     const hub = await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?full=1&closed=${toClose.length}`), active: true });
     const closing = toClose.filter(t => t.id !== hub.id);
     const ids = closing.map(t => t.id);

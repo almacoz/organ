@@ -142,20 +142,27 @@ $("btn-save").addEventListener("click", async () => {
 
 $("btn-park").addEventListener("click", async () => {
   const n = await countTabs();
-  if (!n) {                     // e.g. every tab is pinned: say so instead of "saving and closing…" forever
+  const p = lastCount.pinned;
+  if (!n && !p) {
     const r = await ask("save");
-    say(T.nothingToClose(lastCount.pinned, r && r.ok ? r.result.saved_count : 0));
+    say(T.nothingToClose(0, r && r.ok ? r.result.saved_count : 0));
     refresh();
     return;
   }
-  $("confirm-text").innerHTML = T.confirm(n);
+  $("pin-chk").checked = !n;    // all pinned: the only way to close anything is to include them
+  $("pin-opt").hidden = !p;
+  $("pin-lbl").textContent = T.alsoPinned(p);
+  $("confirm-text").innerHTML = T.confirm(n + ($("pin-chk").checked ? p : 0));
   $("confirm").hidden = false;
+});
+$("pin-chk").addEventListener("change", () => {
+  $("confirm-text").innerHTML = T.confirm(lastCount.closable + ($("pin-chk").checked ? lastCount.pinned : 0));
 });
 $("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });
 $("btn-park-yes").addEventListener("click", async () => {
   $("confirm").hidden = true;
   say(T.closing);
-  const r = await ask("park");        // the worker opens this page full-size and closes the rest
+  const r = await ask("park", { includePinned: $("pin-chk").checked && !$("pin-opt").hidden });        // the worker opens this page full-size and closes the rest
   if (r && !r.ok) say(r.error, true);
 });
 

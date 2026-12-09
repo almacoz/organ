@@ -48,3 +48,4 @@ footer { padding: 8px 14px 12px; font-size: 11px; border-top: 1px solid var(--bo
 .thread .tname { font-weight: 700; }
 .thread ul { margin: 4px 0 0; padding-left: 16px; }
 .thread li a { font-weight: 500; }
+#pin-opt{display:block;margin:6px 0}#pin-opt[hidden]{display:none}
