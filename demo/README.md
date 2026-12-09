@@ -43,13 +43,13 @@ Relate keeps the connections.* Show the graph doing something a list can't (thre
 
 ### Before recording (10 min)
 
-1. `./setup.sh`. Then pick your data:
+1. Pick your data:
    - **Real history:** run `./organ threads` first. If it shows a believable thread, record with it.
-   - **The demo:** otherwise point everything at it. Run `./organ demo --no-open`, then
-     `./organ --db demo/demo.rl install-mcp --client claude`, and keep `./organ --db demo/demo.rl serve` running.
+   - **The demo:** otherwise run `./start.sh`, which rebuilds it and keeps the bridge on it. Then point Claude at it
+     with the `install-mcp` line it prints.
 2. Open 30–40 tabs, so the tab strip looks crowded. Show Activity Monitor's memory for 2 seconds if you like.
 3. Two minutes before the reminder shot, schedule it:
-   `./organ --db demo/demo.rl remind https://graphacademy.neo4j.com/courses/neo4j-certification/module-3 "Finish module 3, the exam is Friday" --when "in 2m"`.
+   `.venv/bin/python cli.py --db demo/demo.rl remind https://graphacademy.neo4j.com/courses/neo4j-certification/module-3 "Finish module 3, the exam is Friday" --when "in 2m"`.
    Opening the popup also checks for due reminders, so it appears on time.
 4. Browser zoom 125%, dark or light theme consistently, notifications allowed for Chrome, Claude Desktop restarted.
 
@@ -64,7 +64,7 @@ Relate keeps the connections.* Show the graph doing something a list can't (thre
 | 1:00–1:25 | Claude Desktop: *"What did I leave pending, and which of these are the same task?"* Expand the `list_open_loops` / `group_open_loops` calls. Then: *"Remind me tomorrow about module 3, the exam is on Friday."* → `remind_me`. | "Claude reads the same graph through MCP. It knows *why* each tab exists: the search that led there, what I downloaded, my notes. When it schedules a reminder, it writes it onto that page's node." |
 | 1:25–1:35 | The notification you scheduled pops up → click **Open** → the course tab comes back. | "The agent schedules, the extension delivers." |
 | 1:35–1:50 | `demo/index.html` → 🤖 **Agent** → step 2 (the thread lights up), then the `find_file_origin` step (search → page → page → file). | "Every answer is a path you can see. Search, page, page, download, even across days. That's context, connected." |
-| 1:50–2:00 | README section *Local by design*: the data table and the shield bullets. End on `./setup.sh`. | "All local. With Ollama nothing leaves the machine; with Claude, a privacy shield strips secrets and blocked sites first. One command to install. Organ." |
+| 1:50–2:00 | README section *Local by design*: the data table and the shield bullets. End on `./start.sh`. | "All local. With Ollama nothing leaves the machine; with Claude, a privacy shield strips secrets and blocked sites first. One command to try it. Organ." |
 
 Cut list if you run long:
 - drop 1:25–1:35 (the notification), and mention it in the voice-over instead;

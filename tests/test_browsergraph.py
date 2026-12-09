@@ -401,8 +401,10 @@ def test_secret_url_params_are_redacted(writable):
 
 
 def test_nudge_cap_digest_and_archive(writable):
+    import datetime as dt
     import loops
-    now = time.time()
+    # Midday today: the test moves the clock 2 h forward and must not cross midnight (the cap is per day).
+    now = dt.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
     day = 86400
     tabs = [{"url": f"https://graphacademy.neo4j.com/courses/c{i}/", "title": f"Course {i}",
              "lastAccessed": (now - 5 * day) * 1000} for i in range(6)]

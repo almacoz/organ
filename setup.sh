@@ -104,7 +104,7 @@ if [ "$(uname)" = Darwin ] && ask "Start the bridge automatically at login (need
   <key>Label</key><string>dev.organ.bridge</string>
   <key>ProgramArguments</key><array>
     <string>$VPY</string><string>$ROOT/cli.py</string>$([ "$SYNCED" = 1 ] || printf '<string>--db</string><string>%s</string>' "$ROOT/demo/demo.rl")
-    <string>serve</string><string>--sync-every</string><string>15m</string>
+    <string>serve</string>$([ "$SYNCED" = 1 ] && printf '<string>--sync-every</string><string>15m</string>')
   </array>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>$HOME/.browsergraph/bridge.log</string>

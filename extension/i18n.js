@@ -6,7 +6,7 @@ const BG_LANG = (() => {
 
 const STRINGS = {
   en: {
-    noBridge: "Can't reach Organ. Is `python cli.py serve` running?",
+    noBridge: "Organ isn't running. In the organ folder run ./start.sh (Windows: start.cmd) and leave it open.",
     pageTitle: "Organ — pending", counting: "Counting tabs…",
     save: "Save", saveTip: "Save every tab to your graph without closing them",
     park: "Save & close all", parkTip: "Save everything and close the tabs (not pinned ones, not ones playing audio)",
@@ -33,7 +33,7 @@ const STRINGS = {
     btnOpen: "Open", btnDone: "Done ✓", error: "Error",
   },
   es: {
-    noBridge: "No encuentro Organ. ¿Está corriendo `python cli.py serve`?",
+    noBridge: "Organ no está corriendo. En la carpeta organ ejecuta ./start.sh (Windows: start.cmd) y déjalo abierto.",
     pageTitle: "Organ — pendientes", counting: "Contando pestañas…",
     save: "Guardar", saveTip: "Guarda todas las pestañas en tu grafo sin cerrarlas",
     park: "Guardar y cerrar todo", parkTip: "Guarda todo y cierra las pestañas (no las fijadas ni las que suenan)",

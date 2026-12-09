@@ -20,34 +20,48 @@ Built for the **Relate by Neo4j Hackathon**, theme *"Context, connected"*.
 | 🧠 **Memory on the nodes** | The agent writes notes, tags, projects and reminders *onto* the pages and files they're about. A new conversation finds them again. Your history stays read-only. |
 | 🔒 **Local, with a shield for cloud agents** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets, emails and blocked domains from every tool result first. |
 
-## One-step install
+## Try it in one minute
+
+**No install:** open [`demo/index.html`](demo/index.html) in a browser → 🤖 **Agent** tab → ▶ **Play**. It is a
+replay of an agent using the real tools on the demo graph.
+
+**The real thing:**
 
 ```bash
 git clone https://github.com/almacoz/organ && cd organ
-./setup.sh                 # macOS / Linux. Add --demo to try it without touching your real history
+./start.sh            # Windows: start.cmd (double-click works too)
 ```
 
-`setup.sh` creates `.venv` and installs the two dependencies (`relate-db`, `mcp`). It builds the demo graph and
-creates an `./organ` launcher, then asks three yes/no questions:
-- import your browser history (stays in `~/.browsergraph/`)?
-- register the MCP server in Claude Desktop / Cursor / Codex?
-- (macOS) start the extension bridge at login?
+One command, no questions. The first run installs into `.venv` (~30 s, needs Python 3.10+). Then `start.sh`:
+- builds the demo graph and opens the viewer;
+- keeps the extension's bridge running in that terminal.
 
-Last step, 30 seconds: `chrome://extensions` → **Developer mode** → **Load unpacked** → the `extension/` folder.
+The demo mode never reads your browser history. `./start.sh --mine` uses your own history instead; it stays on your computer.
 
-No install at all: open [`demo/index.html`](demo/index.html) → 🤖 **Agent** tab → ▶ **Play**.
+Then load the extension, once: `chrome://extensions` → **Developer mode** → **Load unpacked** → the `extension/`
+folder (on macOS the path is already in your clipboard). Click the Organ icon → **Save & close all**.
 
-<details><summary>Windows / manual install</summary>
+To talk to it from Claude Desktop, run the `install-mcp` line `start.sh` prints, then restart Claude Desktop.
 
+<details><summary>Everyday use: <code>./setup.sh</code> (bridge at login, MCP, your history) and manual install</summary>
+
+`./setup.sh` is the interactive version for daily use. It asks whether to:
+- import your history;
+- register Organ in Claude Desktop / Cursor / Codex;
+- (macOS) start the bridge automatically at login, so you never think about it again.
+
+It also creates `./organ`, a launcher that always uses `.venv`.
+
+Manual:
 ```bash
-python -m venv .venv && .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python cli.py demo                                       # demo graph + viewer with the agent replay
 python cli.py sync                                       # your real history (every Chromium profile found)
 python cli.py install-mcp --client claude                # or cursor / codex
 python cli.py serve --sync-every 15m                     # bridge for the extension; keep it running
 ```
-Requires Python 3.10+. `relate-db` ships wheels for Linux x86-64/arm64, macOS and Windows x86-64.
+`relate-db` ships wheels for Linux x86-64/arm64, macOS and Windows x86-64.
 </details>
 
 ---
@@ -507,7 +521,7 @@ history candidates 0.15 s, `trace_research_session` with Spanish→English expan
   The agent reads the context and can correct course with `remind_me` / `resolve_loop`. Threads come from paths in
   the graph, not from rules, so they only see links the browser recorded: two tabs about the same topic opened from
   unrelated places stay apart.
-- Notifications need the bridge running (`serve`, or the login item `setup.sh` installs on macOS); the extension stays quiet (badge "off") when it isn't.
+- Notifications need the bridge running (`start.sh`, `serve`, or the login item `setup.sh` installs on macOS); the extension stays quiet (badge "off") when it isn't.
 - Download → page linkage depends on what the browser recorded; some downloads (`blob:` URLs, extensions, "Save as") have no origin page and are reported as such.
 - A navigation edge exists only when the browser recorded `from_visit`; typed URLs, bookmarks and new tabs start a fresh chain.
 - Sessions in `what_was_i_doing` are split purely by time (30-minute gaps), so parallel tabs in the same window of time form one session.
@@ -519,7 +533,8 @@ history candidates 0.15 s, `trace_research_session` with Spanish→English expan
 
 ```text
 organ/
-├── setup.sh                   # one-step install: .venv, deps, demo, ./organ launcher, MCP, bridge at login
+├── start.sh / start.cmd       # one command, no questions: install, demo, viewer, bridge (--mine = your history)
+├── setup.sh                   # interactive everyday setup: your history, MCP, bridge at login, ./organ launcher
 ├── db.py                      # Relate wrapper: connections, schema, ALL Cypher, every query method (threads too)
 ├── sync.py                    # Chrome/Brave/Edge History  ->  graph (pages, navigations, searches, downloads)
 ├── mcp_server.py              # FastMCP server: 15 tools, 4 prompts, 1 resource
