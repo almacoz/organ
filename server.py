@@ -43,16 +43,20 @@ class _State:
     log = staticmethod(lambda msg: print(msg, file=sys.stderr))
 
 
-def _maybe_sync() -> None:
-    """Keep the history layer fresh so new tabs get their search / download context."""
-    if not _State.sync_every or time.time() - _State.last_sync < _State.sync_every:
-        return
-    _State.last_sync = time.time()
-    try:
-        from sync import sync
-        sync(_State.db, log=lambda m: None)
-    except Exception as exc:  # history locked, no browser found... the bridge keeps working
-        _State.log(f"sync skipped: {exc}")
+def _sync_loop(first_delay: float = 60.0) -> None:
+    """Keep the history layer fresh in the background, so new tabs get their search / download context.
+    Never on the request path: a click in the extension must not wait for a sync of every profile."""
+    delay = first_delay
+    while True:
+        time.sleep(delay)
+        delay = _State.sync_every
+        _State.last_sync = time.time()
+        try:
+            from sync import sync
+            sync(_State.db, log=lambda m: None)
+            _State.log(f"history synced in {time.time() - _State.last_sync:.1f} s")
+        except Exception as exc:  # history locked, no browser found... the bridge keeps working
+            _State.log(f"sync skipped: {exc}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -112,12 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body() if method == "POST" else {}
             if (method, path) == ("GET", "/health"):
-                with open_graph(_State.db, read_only=False) as g:
-                    st = g.stats()
-                return self._send(200, {"ok": True, "tabs": st.get("tabs", 0), "reminders": st.get("reminders", 0),
-                                        "pages": st.get("pages", 0), "files": st.get("files", 0)})
+                return self._send(200, {"ok": True})
             if (method, path) == ("POST", "/tabs"):
-                _maybe_sync()
                 tabs = body.get("tabs") or []
                 if not isinstance(tabs, list):
                     raise ValueError("tabs must be a list")
@@ -132,7 +132,6 @@ class Handler(BaseHTTPRequestHandler):
                 with open_graph(_State.db) as g:
                     return self._send(200, g.loop_threads(limit=60, lang=lang))
             if (method, path) == ("POST", "/nudges"):
-                _maybe_sync()
                 with open_graph(_State.db) as g:
                     return self._send(200, {"nudges": g.due_nudges(mark=body.get("mark", True) is not False, lang=lang)})
             if (method, path) == ("POST", "/resolve"):
@@ -150,6 +149,9 @@ class Handler(BaseHTTPRequestHandler):
 def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0) -> None:
     _State.db, _State.sync_every = db, sync_every
     httpd = HTTPServer(("127.0.0.1", port), Handler)
+    if sync_every:
+        import threading
+        threading.Thread(target=_sync_loop, name="organ-sync", daemon=True).start()
     print(f"BrowserGraph bridge on http://127.0.0.1:{port}  (Ctrl+C to stop)", file=sys.stderr)
     try:
         httpd.serve_forever()

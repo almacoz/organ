@@ -735,3 +735,25 @@ def test_threads_group_pending_tabs_by_graph_paths(writable):
         res = g.loop_threads()
         assert not any({a, b} <= {x["url"] for x in t["items"]} for t in res["threads"])
         assert {a, b} <= {x["url"] for x in res["standalone"]}
+
+
+def test_incremental_sync_reads_only_new_searches(tmp_path):
+    """A no-op resync must not re-merge every omnibox term, but a NEW search must still arrive."""
+    import sqlite3
+    hist = _make_history(tmp_path / "History")
+    db = tmp_path / "g.rl"
+    first = sync(db, history_path=hist, log=lambda _: None)
+    again = sync(db, history_path=hist, log=lambda _: None)
+    assert sum(r.searches for r in again) == 0 < sum(r.searches for r in first)
+    con = sqlite3.connect(hist)
+    t = con.execute("SELECT max(visit_time) FROM visits").fetchone()[0] + 1_000_000
+    url = "https://www.google.com/search?q=relate+threads"
+    uid = con.execute("INSERT INTO urls(url,title,last_visit_time) VALUES (?,?,?)",
+                      (url, "relate threads - Google Search", t)).lastrowid
+    con.execute("INSERT INTO visits(url,visit_time,from_visit,transition) VALUES (?,?,0,5)", (uid, t))
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,?,?,?)", (uid, "relate threads", "relate threads"))
+    con.commit(); con.close()
+    third = sync(db, history_path=hist, log=lambda _: None)
+    assert sum(r.searches for r in third) == 1
+    with open_graph(db, read_only=True) as g:
+        assert g.run("MATCH (s:Search {term: 'relate threads'})-[:RESULTED_IN]->(p:Page) RETURN p.url AS u")[0]["u"] == url

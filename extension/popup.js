@@ -23,7 +23,12 @@ function ask(cmd, extra = {}) {
 async function countTabs() {
   const tabs = await chrome.tabs.query({});
   const closable = tabs.filter(t => t.url && TRACKABLE.test(t.url) && !t.pinned && !t.audible);
-  $("tab-count").textContent = T.tabCount(tabs.length, closable.length);
+  // Say why the rest stay open, so "21 open · 1 closable" isn't a mystery.
+  const internal = tabs.filter(t => !t.pinned && !(t.url && TRACKABLE.test(t.url))).length;
+  const pinned = tabs.filter(t => t.pinned).length;
+  const audible = tabs.filter(t => !t.pinned && t.audible && t.url && TRACKABLE.test(t.url)).length;
+  const why = [pinned && T.whyPinned(pinned), internal && T.whyInternal(internal), audible && T.whyAudible(audible)].filter(Boolean);
+  $("tab-count").textContent = T.tabCount(tabs.length, closable.length, why);
   return closable.length;
 }
 

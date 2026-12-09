@@ -840,6 +840,9 @@ class Graph:
     def set_last_visit_id(self, source: str, last_visit_id: int, synced_at: int) -> None:
         self.run(SET_SYNC_STATE, {"source": source, "last_visit_id": last_visit_id, "synced_at": synced_at})
 
+    def count_files(self) -> int:
+        return int(self.run("MATCH (f:File) RETURN count(f) AS n")[0]["n"])
+
     def stats(self) -> dict[str, int]:
         return {name: int(self.run(q)[0]["n"]) for name, q in STATS}
 

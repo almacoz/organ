@@ -248,13 +248,16 @@ def _download_columns(conn: sqlite3.Connection) -> set[str]:
     return {r["name"] for r in conn.execute("PRAGMA table_info(downloads)")}
 
 
-def read_search_terms(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """Omnibox searches: Chromium links each term to the URL of its results page."""
+def read_search_terms(conn: sqlite3.Connection, since_visit_id: int = 0) -> list[sqlite3.Row]:
+    """Omnibox searches: Chromium links each term to the URL of its results page.
+    Incremental: only terms whose results page was visited after the watermark (a full profile has
+    thousands of terms; re-merging all of them on every sync made a no-op sync take seconds)."""
+    where = "WHERE u.id IN (SELECT url FROM visits WHERE id > ?)" if since_visit_id else ""
     try:
-        return conn.execute("""
+        return conn.execute(f"""
             SELECT k.term AS term, u.url AS url, u.title AS title, u.last_visit_time AS last_visit_time
-            FROM keyword_search_terms k JOIN urls u ON u.id = k.url_id
-        """).fetchall()
+            FROM keyword_search_terms k JOIN urls u ON u.id = k.url_id {where}
+        """, (since_visit_id,) if since_visit_id else ()).fetchall()
     except sqlite3.OperationalError:  # table missing (very old or stripped profiles)
         return []
 
@@ -311,7 +314,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
     rep.last_visit_id = watermark
 
     with snapshot(src.history) as conn, graph.transaction():
-        files_before = graph.stats()["files"]
+        files_before = graph.count_files()
         searches: dict[tuple[str, str], dict] = {}
 
         def add_search(term: str, url: str, ts: int | None) -> None:
@@ -366,9 +369,9 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
             rep.navigations += len(navs)
 
         # ---- searches (omnibox table + search-engine URLs) -----------------------
-        # Re-read fully on every sync: the table is small and the writes are idempotent MERGEs.
+        # Only terms whose results page got a new visit since the watermark (all of them on the first sync).
         search_pages: dict[str, dict] = {}
-        for k in read_search_terms(conn):
+        for k in read_search_terms(conn, watermark):
             if not is_web_url(k["url"]) or not (k["term"] or "").strip() or is_blocked_url(k["url"], policy):
                 continue
             lv = chrome_to_unix(k["last_visit_time"])
@@ -409,7 +412,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
         graph.upsert_files(files)
         graph.upsert_downloads(dls)
         rep.files, rep.downloads = len(files), len(dls)
-        rep.new_files = graph.stats()["files"] - files_before
+        rep.new_files = graph.count_files() - files_before
 
         # Watermark commits in the same transaction as the data it describes.
         graph.set_last_visit_id(src.key, rep.last_visit_id, int(time.time()))
