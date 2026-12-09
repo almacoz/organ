@@ -420,23 +420,36 @@ def cmd_install_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
+    from kawaii_loader import KawaiiCLILoader, detect_lang
     from ollama_agent import run_turn
 
     trace = os.path.abspath(os.path.expanduser(args.trace)) if args.trace else None
     messages: list[dict] = []
 
-    def show_tool(name: str, tool_args: dict) -> None:
-        brief = ", ".join(f"{k}={v!r}" for k, v in tool_args.items())
-        print(f"  → {name}({brief})", file=sys.stderr)
+    def ask_once(user_text: str) -> str:
+        loader = KawaiiCLILoader(lang=detect_lang(user_text))
 
-    if args.ask:
+        def show_tool(name: str, tool_args: dict) -> None:
+            brief = ", ".join(f"{k}={v!r}" for k, v in tool_args.items())
+            loader.log_line(f"  → {name}({brief})")
+
+        loader.start()
         try:
             reply = run_turn(
-                messages, " ".join(args.ask),
+                messages, user_text,
                 model=args.model, host=args.host,
                 db_path=args.db, read_only=args.read_only, trace_path=trace,
                 on_tool=show_tool,
             )
+        except BaseException:
+            loader.stop()
+            raise
+        loader.celebrate_and_stop()
+        return reply
+
+    if args.ask:
+        try:
+            reply = ask_once(" ".join(args.ask))
         except RuntimeError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
@@ -444,6 +457,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
 
     print(f"Organ local chat · Ollama ({args.model} @ {args.host}) · type 'exit' to quit")
+    if trace:
+        print(f"Recording tool calls to {trace}  (replay: python cli.py view --agent-trace {os.path.basename(trace)})")
     while True:
         try:
             user_text = input("\nYou: ").strip()
@@ -455,16 +470,11 @@ def cmd_chat(args: argparse.Namespace) -> int:
         if user_text.lower() in ("exit", "quit", "/exit", "/quit"):
             return 0
         try:
-            reply = run_turn(
-                messages, user_text,
-                model=args.model, host=args.host,
-                db_path=args.db, read_only=args.read_only, trace_path=trace,
-                on_tool=show_tool,
-            )
+            reply = ask_once(user_text)
         except RuntimeError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print(f"\nOrgan: {reply}")
+        print(f"\nOrgan:\n{reply}" if "\n" in reply else f"\nOrgan: {reply}")
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -657,7 +667,8 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--host", default=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
                     help="Ollama server URL (default: http://localhost:11434)")
     ch.add_argument("--read-only", action="store_true", help="disable memory writes (annotate)")
-    ch.add_argument("--trace", help="record tool calls to JSONL for `view --agent-trace`")
+    ch.add_argument("--trace", nargs="?", const="organ-trace.jsonl", metavar="FILE",
+                    help="record tool calls to JSONL for `view --agent-trace` (default file: organ-trace.jsonl)")
     ch.add_argument("--ask", nargs="+", help="one-shot question (omit for interactive chat)")
     ch.set_defaults(func=cmd_chat)
 

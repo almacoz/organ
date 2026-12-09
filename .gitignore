@@ -15,3 +15,6 @@ organ.html
 .DS_Store
 # Local screenshots / scratch from assistants
 Claude outputs/
+# Agent traces of your REAL history
+organ-trace*.jsonl
+*.trace.jsonl

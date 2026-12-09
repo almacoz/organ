@@ -545,8 +545,151 @@ def test_ollama_agent_tool_loop(writable, tmp_path):
         "get_top_connected_domains": {},
         "annotate": {"target": "invoice-8841.pdf", "note": "checked"},
         "recall": {"query": "checked"},
+        "remind_me": {"target": "graphacademy.neo4j.com", "text": "finish module 3", "when": "tomorrow"},
+        "resolve_loop": {"loop_id": "tab:https://nope.example", "action": "done"},
     }
-    assert set(samples) == {t["function"]["name"] for t in ollama_agent.TOOLS}
+    assert set(samples) | {"sync_history"} == {t["function"]["name"] for t in ollama_agent.TOOLS}
     for tool_name, tool_args in samples.items():
         res = ollama_agent.execute_tool(tool_name, tool_args, db_path=str(writable))
         assert isinstance(res, dict) and "Unknown tool" not in str(res.get("error", ""))
+    ro_sync = ollama_agent.execute_tool("sync_history", {}, db_path=str(writable), read_only=True)
+    assert "read-only" in ro_sync.get("error", "")
+
+
+def test_kawaii_cli_loader():
+    import io
+    import time
+    from kawaii_loader import KawaiiCLILoader, detect_lang
+
+    assert detect_lang("¿qué hice ayer?") == "es"
+    assert detect_lang("where did I download invoice.pdf?") == "en"
+
+    buf = io.StringIO()
+    loader = KawaiiCLILoader(lang="es", stream=buf, enabled=True, base_speed=0.03)
+    loader.start()
+    time.sleep(0.08)
+    loader.log_line("  → find_file_origin(filename_query='invoice')")
+    loader.celebrate_and_stop(dance_seconds=0.55)
+    out = buf.getvalue()
+    assert "pensar" in out or "pensando" in out
+    assert "¡Bingo!" in out
+    assert "find_file_origin" in out
+
+
+def test_bilingual_lookup_history_candidates_and_ask(writable):
+    """'certificaciones' finds English 'Certified…' pages; unknown course sites in plain history trigger one question."""
+    import loops
+    import ollama_agent
+    import topics
+    assert topics.variants("certificaciones")[0] == ["certif"]
+    assert ["mongodb"] in topics.variants("mongo db")
+    assert topics.guess_lang("cosas importantes para revisar hoy?") == "es"
+    now = time.time()
+    with open_graph(writable) as g:
+        g.run("MERGE (p:Page {url: $u}) SET p.title = $t, p.domain = 'graphacademy.neo4j.com', p.last_visit = $ts",
+              {"u": "https://graphacademy.neo4j.com/courses/neo4j-certification/", "ts": int(now - 7200),
+               "t": "Neo4j Certified Professional | GraphAcademy"})
+        r = g.trace_research_session("certificaciones")
+        assert r.get("expanded_to") and any("Certified" in m["page"]["title"] for m in r["matches"])
+        g.run("MERGE (p:Page {url: $u}) SET p.title = $t, p.domain = 'learn.mongodb.com', p.last_visit = $ts",
+              {"u": "https://learn.mongodb.com/learning-paths/mongodb-python-developer-path",
+               "t": "MongoDB Python Developer Path | MongoDB University", "ts": int(now - 3600)})
+        loops_ = g.open_loops(lang="es", now=now)
+        hist = {h["site"]: h for h in loops_["recent_in_history"]}
+        mdb = hist["mongodb.com"]
+        assert mdb["kind"] == "course" and not mdb["known"] and mdb["name"] == "MongoDB University"
+        assert mdb["title"] == "MongoDB Python Developer Path" and mdb["url"].startswith("https://learn.mongodb.com/")
+        assert "MongoDB University" in loops_["ask_user"] and loops_["ask_user"].startswith("Vi actividad")
+        assert all("google." not in h["site"] for h in loops_["recent_in_history"])
+        # a model asking kind='certification' (not a real kind) must still find the course
+        for k in ("certification", "certificaciones", "cursos"):
+            assert any(h["site"] == "mongodb.com" for h in g.open_loops(kind=k, now=now)["recent_in_history"])
+        assert loops.normalize_kind("whatever") == "" and loops.normalize_kind("compras") == "shopping"
+        # noise from the user's real run: videos, social posts and claimed badges are not tasks
+        assert not loops.is_history_candidate("course", "https://www.youtube.com/watch?v=1", "(7) Bootcamp AWS")
+        assert not loops.is_history_candidate("course", "https://www.linkedin.com/posts/x", "Curso")
+        assert not loops.is_history_candidate("course", "https://badgeclaimed.com/b/1", "Badge Claimed")
+        assert not loops.is_history_candidate("course", "https://www.google.com/aclk?sa=l&ai=x", "Coursera | Online Courses")
+        assert not loops.is_history_candidate("course", "https://www.googleadservices.com/pagead/aclk?x", "Curso")
+        assert loops.site_key("links.mckinsey.com") == loops.site_key("mckinsey.com") == "mckinsey.com"
+        assert loops.site_key("www.mercadolibre.com.co") == "mercadolibre.com.co"
+        assert loops.site_name(["Home - McKinsey Academy", "Sign in - McKinsey Academy"], "mckinsey.com") == "McKinsey Academy"
+        assert loops.headline(["Home - McKinsey Academy", "McKinsey.Org Forward Program - McKinsey Academy"]) == \
+            "McKinsey.Org Forward Program"
+    # the user answers the question -> remind_me on a bare site resolves to the page and makes it 'known'
+    res = ollama_agent.execute_tool("remind_me", {"target": "learn.mongodb.com", "text": "Retomar MongoDB",
+                                                  "when": "in 3d"}, db_path=str(writable))
+    assert "error" not in res
+    with open_graph(writable, read_only=True) as g:
+        hist = {h["site"]: h for h in g.open_loops(now=now)["recent_in_history"]}
+        assert hist["mongodb.com"]["known"]
+
+
+def test_ollama_agent_nudges_when_model_skips_tools(writable):
+    import ollama_agent
+    turns = iter([
+        {"message": {"role": "assistant", "content": "Revisa tu Gmail y LinkedIn."}},          # recycled, no tool
+        {"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "list_open_loops", "arguments": {"kind": "course"}}}]}},
+        {"message": {"role": "assistant", "content": "Tienes el módulo 3 de Neo4j pendiente."}},
+    ])
+    called, seen = [], []
+
+    def chat(messages, **kw):
+        seen.append([m.get("role") for m in messages])
+        return next(turns)
+    reply = ollama_agent.run_turn([], "certificaciones?", db_path=str(writable),
+                                  on_tool=lambda n, a: called.append(n), chat_fn=chat)
+    assert called == ["list_open_loops"] and len(seen) == 2   # the list is rendered by code: no 3rd model call
+    assert seen[1][-1] == "system"                       # the nudge, not the recycled answer, came next
+    assert "Gmail" not in reply and ("1." in reply or "No encontré" in reply)
+
+
+def test_pending_list_is_numbered_and_answerable_by_number(writable):
+    import ollama_agent
+    now = time.time()
+    with open_graph(writable) as g:
+        for u, t in (("https://learn.mongodb.com/learning-paths/python", "MongoDB Python Developer Path | MongoDB University"),
+                     ("https://www.codigofacilito.com/bootcamps/aws", "Dashboard del Bootcamp fundamentos de AWS | Código Facilito"),
+                     ("https://www.youtube.com/watch?v=aws7", "(7) Frontend - Bootcamp Gratuito Fundamentos AWS")):
+            g.run("MERGE (p:Page {url: $u}) SET p.title = $t, p.domain = $d, p.last_visit = $ts",
+                  {"u": u, "t": t, "d": u.split("/")[2].removeprefix("www."), "ts": int(now - 600)})
+        data = g.open_loops(kind="course", lang="es", now=now)
+    text, items = ollama_agent.render_open_loops(data, "es", "course")
+    assert "1." in text and "Responde con el número" in text and "youtube" not in text.lower()
+    n = next(i for i, it in enumerate(items, 1) if "mongodb" in it["url"])
+    m = next(i for i, it in enumerate(items, 1) if "codigofacilito" in it["url"])
+    assert "learn.mongodb.com" in ollama_agent.answer_by_number(f"link {n}", items, db_path=str(writable), lang="es")
+    out = ollama_agent.answer_by_number(f"{n} el viernes, {m} ya terminé", items, db_path=str(writable), lang="es")
+    assert "te lo recuerdo" in out and "no lo vuelvo a mostrar" in out
+    assert ollama_agent.answer_by_number("qué hice ayer?", items, db_path=str(writable), lang="es") is None
+    with open_graph(writable, read_only=True) as g:
+        sites = {h["site"]: h for h in g.open_loops(kind="course", now=now)["recent_in_history"]}
+    assert sites["mongodb.com"]["known"] and "codigofacilito.com" not in sites
+
+
+def test_number_replies_from_a_real_session(writable):
+    """The exact replies from a real run: a typo, a correction, two items at once, a weekday."""
+    import ollama_agent
+    now = time.time()
+    urls = [f"https://site{i}.example.edu/course/{i}" for i in range(1, 5)]
+    with open_graph(writable) as g:
+        for i, u in enumerate(urls, 1):
+            g.run("MERGE (p:Page {url: $u}) SET p.title = $t, p.domain = $d, p.last_visit = $ts",
+                  {"u": u, "t": f"Course {i}", "d": u.split("/")[2], "ts": int(now - 60 * i)})
+    items = [{"title": f"Course {i}", "url": u, "name": "X"} for i, u in enumerate(urls, 1)]
+    st: dict = {}
+    ask = lambda txt: ollama_agent.answer_by_number(txt, items, db_path=str(writable), lang="es", state=st)
+
+    assert "terminado" in ask("3 ya la temriné")                       # typo still means done
+    out = ask("me equivoqué, la 3 aun no la he iniciado")              # correction undoes it
+    assert "deshecho" in out
+    out = ask("la 1 y la 2 son las mismas, ya la terminé")             # one action for both
+    assert out.count("terminado") == 2
+    assert "recuerdo" in ask("la 4 la inicio el viernes")              # weekday -> reminder, not a note
+    assert ask("qué hice ayer?") is None and ask("en 3 días") is None   # not about list items
+    assert ask("dame el top 3 de dominios") is None
+    with open_graph(writable, read_only=True) as g:
+        ann = g.annotations_for(urls)
+    assert "done" not in ann.get(urls[2], {}).get("tags", [])
+    assert "done" in ann[urls[0]]["tags"] and "done" in ann[urls[1]]["tags"]

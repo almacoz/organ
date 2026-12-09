@@ -692,8 +692,22 @@ _TEMPLATE = """<!doctype html>
   .edge.agent { stroke: #8b5cf6; stroke-opacity: 1; stroke-width: 3.2; }
   .agent-head { margin-bottom: 10px; }
   .agent-head h3 { margin: 0 0 4px; font-size: 14px; }
-  .agent-controls { display: flex; gap: 6px; margin: 8px 0 12px; }
+  .agent-controls { display: flex; gap: 6px; margin: 8px 0 8px; }
   .agent-controls button { flex: 1; justify-content: center; font-size: 12px; white-space: nowrap; flex-wrap: nowrap; gap: 4px; }
+  .agent-kawaii {
+    min-height: 28px;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    transition: opacity 0.15s;
+  }
+  .agent-kawaii:empty { display: none; }
   .agent-step {
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -1940,13 +1954,119 @@ _TEMPLATE = """<!doctype html>
   window.addEventListener("resize", fitView);
 
   // ---------------------------------------------------------------- Agent replay
+  class KawaiiAgentLoader {
+    constructor({ onUpdate, lang = "es", baseSpeed = 400 } = {}) {
+      this.onUpdate = onUpdate;
+      this.lang = lang === "es" ? "es" : "en";
+      this.baseSpeed = baseSpeed;
+      this.timer = null;
+      this.stopDanceTimer = null;
+      this.startTime = 0;
+      this.step = 0;
+      this.state = "idle";
+      this.frames = {
+        es: {
+          thinking: [
+            "(・_・?) pensando.",
+            "(・_・?) pensando..",
+            "(・_・?) pensando...",
+            "(・_・?) pensando... ando",
+          ],
+          patient: [
+            "(・_・;) paciencia, en serio paciencia...",
+            "(・_・;) .... ...",
+            "(・_・;) la paciencia es la madre de la ciencia...",
+            "(・_・;) buscando entre tus grafos...",
+          ],
+          worried: [
+            "(⊙_⊙;) uy, esto está denso...",
+            "(°△°;) .... ... ya casito, pere...",
+            "(⊙_⊙;) paciencia nivel monje tibetano...",
+            "(°△°;) el grafo es grande pero yo puedo...",
+          ],
+          bingo: "(^ヮ^) 💡 ¡Bingo!",
+          dancing: ["\\\\(^ヮ^)/ ♪ ¡Yeap!", "-(^ヮ^)- ¡Urrraa!", "/(^ヮ^)\\\\ ♫", "-(^ヮ^)- ¡Listo!"],
+        },
+        en: {
+          thinking: [
+            "(・_・?) thinking.",
+            "(・_・?) thinking..",
+            "(・_・?) thinking...",
+            "(・_・?) still thinking...",
+          ],
+          patient: [
+            "(・_・;) patience, seriously patience...",
+            "(・_・;) .... ...",
+            "(・_・;) patience is a virtue...",
+            "(・_・;) digging through your graph...",
+          ],
+          worried: [
+            "(⊙_⊙;) whoa, this one is deep...",
+            "(°△°;) .... ... almost there, hold on...",
+            "(⊙_⊙;) zen-level patience activated...",
+            "(°△°;) big graph, tiny brain, hang on...",
+          ],
+          bingo: "(^ヮ^) 💡 Bingo!",
+          dancing: ["\\\\(^ヮ^)/ ♪ Yeap!", "-(^ヮ^)- Hooray!", "/(^ヮ^)\\\\ ♫", "-(^ヮ^)- Done!"],
+        },
+      };
+    }
+    start() {
+      this.stop();
+      this.state = "thinking";
+      this.startTime = Date.now();
+      this.step = 0;
+      this._tick();
+    }
+    triggerBingoAndDance(danceDurationMs = 1600, onDone = null) {
+      clearTimeout(this.timer);
+      clearTimeout(this.stopDanceTimer);
+      this.state = "bingo";
+      this.onUpdate(this.frames[this.lang].bingo);
+      this.timer = setTimeout(() => {
+        this.state = "dancing";
+        this.step = 0;
+        this._tick();
+        this.stopDanceTimer = setTimeout(() => {
+          this.stop();
+          if (onDone) onDone();
+        }, danceDurationMs);
+      }, 450);
+    }
+    stop() {
+      clearTimeout(this.timer);
+      clearTimeout(this.stopDanceTimer);
+      this.state = "done";
+      this.onUpdate("");
+    }
+    _tick() {
+      const set = this.frames[this.lang];
+      if (this.state === "thinking") {
+        const elapsed = Date.now() - this.startTime;
+        let list = set.thinking;
+        let delay = this.baseSpeed;
+        if (elapsed > 9000) { list = set.worried; delay = 950; }
+        else if (elapsed > 4000) { list = set.patient; delay = 850; }
+        this.onUpdate(list[this.step % list.length]);
+        this.step++;
+        this.timer = setTimeout(() => this._tick(), delay);
+      } else if (this.state === "dancing") {
+        this.onUpdate(set.dancing[this.step % set.dancing.length]);
+        this.step++;
+        this.timer = setTimeout(() => this._tick(), 280);
+      }
+    }
+  }
+
   const trace = data.agent_trace;
   const agentPanel = document.getElementById("agent-panel");
   let agentStep = -1;
   let agentTimer = null;
+  let kawaiiLoader = null;
 
   function stopAgentPlay() {
     if (agentTimer) { clearInterval(agentTimer); agentTimer = null; }
+    if (kawaiiLoader) kawaiiLoader.stop();
     const b = document.getElementById("agent-play");
     if (b) b.textContent = L("▶ Reproducir", "▶ Play");
   }
@@ -2002,6 +2122,7 @@ _TEMPLATE = """<!doctype html>
         <button id="agent-play" type="button" class="primary">${L("▶ Reproducir", "▶ Play")}</button>
         <button id="agent-next" type="button">▶|</button>
       </div>
+      <div id="agent-kawaii" class="agent-kawaii" aria-live="polite"></div>
       ${trace.steps.map((st, i) => `
         <div class="agent-step" data-i="${i}">
           <span class="agent-num">${i + 1}/${trace.steps.length}</span>
@@ -2009,22 +2130,41 @@ _TEMPLATE = """<!doctype html>
           <div class="agent-call">${esc(st.call)}</div>
           <ul class="agent-lines">${((LANG === "es" && st.lines_es) || st.lines).map(l => `<li>${esc(l)}</li>`).join("")}</ul>
         </div>`).join("")}`;
+    const kawaiiEl = document.getElementById("agent-kawaii");
+    kawaiiLoader = new KawaiiAgentLoader({
+      lang: LANG,
+      onUpdate: txt => { if (kawaiiEl) kawaiiEl.textContent = txt; },
+    });
     agentPanel.querySelectorAll(".agent-step").forEach(el =>
-      el.addEventListener("click", () => { stopAgentPlay(); showAgentStep(Number(el.dataset.i), { scroll: false }); }));
+      el.addEventListener("click", () => {
+        stopAgentPlay();
+        showAgentStep(Number(el.dataset.i), { scroll: false });
+        kawaiiLoader.triggerBingoAndDance(1300);
+      }));
     document.getElementById("agent-prev").addEventListener("click", () => {
-      stopAgentPlay(); showAgentStep(Math.max(0, agentStep - 1));
+      stopAgentPlay();
+      showAgentStep(Math.max(0, agentStep - 1));
+      kawaiiLoader.triggerBingoAndDance(1300);
     });
     document.getElementById("agent-next").addEventListener("click", () => {
-      stopAgentPlay(); showAgentStep(Math.min(trace.steps.length - 1, agentStep + 1));
+      stopAgentPlay();
+      showAgentStep(Math.min(trace.steps.length - 1, agentStep + 1));
+      kawaiiLoader.triggerBingoAndDance(1300);
     });
     document.getElementById("agent-play").addEventListener("click", ev => {
       if (agentTimer) { stopAgentPlay(); return; }
       ev.currentTarget.textContent = L("⏸ Pausa", "⏸ Pause");
       if (agentStep >= trace.steps.length - 1) agentStep = -1;
-      showAgentStep(agentStep + 1);
+      const playStep = idx => {
+        showAgentStep(idx);
+        kawaiiLoader.triggerBingoAndDance(1600, () => {
+          if (agentTimer && agentStep < trace.steps.length - 1) kawaiiLoader.start();
+        });
+      };
+      playStep(agentStep + 1);
       agentTimer = setInterval(() => {
         if (agentStep >= trace.steps.length - 1) { stopAgentPlay(); return; }
-        showAgentStep(agentStep + 1);
+        playStep(agentStep + 1);
       }, 4500);
     });
   }

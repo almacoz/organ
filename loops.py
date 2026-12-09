@@ -38,9 +38,119 @@ ARCHIVE_AFTER = 30 * DAY
 DAILY_TAB_NUDGES = 3
 
 
+_SEARCH_PAGE = re.compile(r"(google|bing|duckduckgo|yahoo|yandex|ecosia|brave)\.[a-z.]+/(search|html)|[?&]q=|"
+                          r"mail\.google\.|outlook\.(live|office)\.", re.I)
+_CART = re.compile(r"/(cart|checkout|carrito|basket|cesta|pago|payment)\b", re.I)
+
+
+#: Pages that look like a course but aren't a task: videos and social feeds talk *about* courses,
+#: badge / certificate pages mean it's already done.
+_NOT_A_TASK = re.compile(r"google\.[a-z.]+/(url|aclk|imgres)|googleadservices\.|doubleclick\.|googlesyndication\.|"
+                         r"(^|//)(www\.)?google\.[a-z.]+/?($|\?)|bing\.com/aclk|youtube\.|youtu\.be|vimeo\.|twitch\.|tiktok\.|linkedin\.com/(?!learning)|lnkd\.in|"
+                         r"facebook\.|instagram\.|(^|//)(x|twitter)\.com|reddit\.|badgeclaimed|credly\.com/badges|"
+                         r"/badges?/|/certificates?/|/verify", re.I)
+_DONE_TITLE = re.compile(r"\b(badge claimed|certificate of completion|congratulations|felicitaciones|"
+                         r"completado|completed)\b", re.I)
+_GENERIC_TITLE = re.compile(r"^(home|inicio|dashboard|sign ?in|log ?in|iniciar sesi[oó]n|my courses|mis cursos|"
+                            r"learn|courses?|cursos?|catalog|cat[aá]logo)$", re.I)
+_TWO_LEVEL_TLDS = {"co", "com", "org", "net", "gov", "edu", "ac"}
+
+
+def site_key(domain: str) -> str:
+    """links.mckinsey.com and mckinsey.com are one site; keep 2 labels (3 for com.co / co.uk)."""
+    parts = (domain or "").lower().removeprefix("www.").split(".")
+    n = 3 if len(parts) >= 3 and parts[-2] in _TWO_LEVEL_TLDS and len(parts[-1]) == 2 else 2
+    return ".".join(parts[-n:])
+
+
+def _split_title(title: str) -> tuple[str, str]:
+    """'(7) Neo4j GDS Certification | GraphAcademy' -> ('Neo4j GDS Certification', 'GraphAcademy')."""
+    t = re.sub(r"^\(\d+\)\s*", "", (title or "").strip())
+    m = re.match(r"^(.*\S)\s+[|·–—-]\s+([^|·–—]{2,40})$", t)
+    return (m.group(1).strip(), m.group(2).strip()) if m else (t, "")
+
+
+_PLATFORMS = ("youtube", "vimeo", "google", "linkedin", "facebook", "twitter", "reddit", "medium")
+#: Trailing parts of course titles that name a tab of the course, not the course.
+_SECTION = re.compile(r"\s+[-–|·]\s+(bandeja de entrada( del curso)?|course inbox|course introduction|introducci[oó]n"
+                      r"( al curso)?|p[aá]gina principal|home|inicio|overview|resumen|dashboard|syllabus|temario|"
+                      r"calificaciones|grades|progress|progreso|discussion forums?|foros?)$", re.I)
+
+
+def site_name(titles: list[str], domain: str) -> str:
+    """The name the site gives itself in its titles ('McKinsey Academy'), else a tidy domain."""
+    counts: dict[str, int] = {}
+    for t in titles:
+        suffix = _split_title(t)[1]
+        low = suffix.lower()
+        if any(p in low for p in _PLATFORMS) and not any(p in domain.lower() for p in _PLATFORMS if p in low):
+            continue                    # a page *embedding* a YouTube video isn't YouTube
+        if suffix:
+            counts[suffix] = counts.get(suffix, 0) + 1
+    if counts:
+        best = max(counts, key=counts.get)
+        if counts[best] >= 2 or len(titles) == 1:
+            return best
+    return site_key(domain).split(".")[0].capitalize()
+
+
+def headline(titles: list[str]) -> str:
+    """The most specific page title in a group (not 'Home' / 'Sign in'), without the site suffix."""
+    for t in titles:
+        main = _split_title(t)[0]
+        while _SECTION.search(main):
+            main = _SECTION.sub("", main).strip()
+        if main and not _GENERIC_TITLE.match(main) and main.lower() not in ("", "untitled"):
+            return main
+    return _split_title(titles[0])[0] if titles else ""
+
+
+def is_history_candidate(kind: str, url: str, title: str = "") -> bool:
+    """Which history pages may be an unfinished task. Browsing a shop isn't one; a cart is."""
+    if _SEARCH_PAGE.search(url) or _NOT_A_TASK.search(url) or _DONE_TITLE.search(title or ""):
+        return False
+    if kind == "shopping":
+        return bool(_CART.search(url))
+    return kind in ("course", "application")
+
+
+def ask_priority_question(sites: list[str], lang: str = "en") -> str:
+    names = ", ".join(sites[:-1]) + (f" {'y' if lang_of(lang) == 'es' else 'and'} " if len(sites) > 1 else "") + sites[-1]
+    if lang_of(lang) == "es":
+        return (f"Vi actividad reciente en {names}, pero no sé cuáles te importan. ¿Cuál estás haciendo ahora "
+                "y tiene fecha límite? Te lo recuerdo.")
+    return (f"I saw recent activity on {names}, but I don't know which ones matter. Which are you working on "
+            "now, and does any have a deadline? I can remind you.")
+
+
 def lang_of(value: str | None) -> str:
     """'es', 'es-CO', 'es_419' -> 'es'; anything else -> 'en' (the default)."""
     return "es" if str(value or "").lower().startswith("es") else "en"
+
+
+_KIND_ALIASES = {
+    "course": ("cert", "certif", "certification", "certifications", "certificacion", "certificaciones", "certificación",
+               "courses", "curso", "cursos", "class", "clase", "learning", "study", "estudio", "exam", "examen"),
+    "shopping": ("purchase", "purchases", "buy", "cart", "compra", "compras", "carrito", "tienda", "shop", "store"),
+    "application": ("form", "forms", "formulario", "formularios", "job", "jobs", "apply", "postulacion",
+                    "postulación", "postulaciones", "registro", "signup"),
+    "work": ("trabajo", "dev", "code", "docs"),
+    "reading": ("read", "article", "articles", "lectura", "leer", "articulo", "paper", "papers"),
+    "video": ("videos", "watch", "youtube", "ver"),
+}
+
+
+def normalize_kind(kind: str | None) -> str:
+    """Map what a model or user types ('certification', 'cursos', 'compras') to a known kind; '' if none."""
+    k = str(kind or "").strip().lower()
+    if not k or k in ("all", "any", "todo", "todos", "pending", "pendientes"):
+        return ""
+    if k in KINDS:
+        return k
+    for name, aliases in _KIND_ALIASES.items():
+        if k in aliases or any(k.startswith(a) for a in aliases if len(a) >= 5):
+            return name
+    return ""          # unknown filter: better to show everything than nothing
 
 
 def kind_label(kind: str, lang: str = "en") -> str:
@@ -59,8 +169,11 @@ _RULES: list[tuple[str, re.Pattern, re.Pattern | None]] = [
      re.compile(r"\b(carrito|cart|checkout|comprar|pedido|order|tienda|shop)\b", re.I)),
     ("course", re.compile(r"coursera\.org|udemy\.com|edx\.org|platzi\.com|credly\.com|graphacademy\.|"
                           r"skillbuilder\.aws|learn\.microsoft\.com/.*/training|cloudskillsboost|freecodecamp\.|"
-                          r"linkedin\.com/learning|pluralsight\.|khanacademy\.|/course|/learn/|/certification", re.I),
-     re.compile(r"\b(certif\w*|curso|course|lesson|lecci[oó]n|m[oó]dulo|module|exam|quiz|bootcamp)\b", re.I)),
+                          r"linkedin\.com/learning|pluralsight\.|khanacademy\.|/course|/learn/|/certification|"
+                          r"learn\.mongodb\.com|university\.|academy\.|\.academy|/academy|datacamp\.|"
+                          r"trailhead\.salesforce|training\.", re.I),
+     re.compile(r"\b(certif\w*|curso|course|lesson|lecci[oó]n|m[oó]dulo|module|exam|quiz|bootcamp|"
+                r"academy|diplomado|capacitaci[oó]n|badge)\b", re.I)),
     ("application", re.compile(r"/(apply|application|signup|sign-up|register|registro|inscripci)|forms\.gle|"
                                r"docs\.google\.com/forms|typeform\.com|greenhouse\.io|lever\.co|"
                                r"linkedin\.com/jobs|workday|devpost\.com/.*/(register|submit)", re.I),

@@ -50,6 +50,7 @@ from typing import Any, Iterable, Iterator, Sequence
 import relate  # pip install relate-db  (import name: relate)
 
 import loops
+import topics
 
 # --------------------------------------------------------------------------- #
 # Configuration
@@ -244,15 +245,19 @@ LIMIT $limit
 
 # Tool 2 - what led to the page (<= MAX_HOPS hops back, same session)
 TRAILS_BEFORE_PAGE = f"""
-MATCH path = (a:Page)-[rs:NAVIGATED_TO*1..{MAX_HOPS}]->(p:Page {{url: $url}})
+MATCH (p:Page {{url: $url}})
+MATCH path = (p)<-[back:NAVIGATED_TO*1..{MAX_HOPS}]-(a:Page)
+WITH path, reverse(back) AS rs
 WHERE {_SESSION}
-WITH [n IN nodes(path) | n.url]   AS urls,
-     [n IN nodes(path) | n.title] AS titles,
-     last(rs).timestamp           AS ts
+WITH [n IN reverse(nodes(path)) | n.url]   AS urls,
+     [n IN reverse(nodes(path)) | n.title] AS titles,
+     last(rs).timestamp                    AS ts
 RETURN urls, titles, max(ts) AS ts
 ORDER BY size(urls) DESC, ts DESC
 LIMIT $limit
 """
+# (Anchored at the known page and walked backwards: the planner otherwise expands from every Page,
+#  ~300 ms on a 40k-page history instead of ~1 ms.)
 
 # Tool 2 - where the user went next (<= MAX_HOPS hops forward, same session)
 TRAILS_AFTER_PAGE = f"""
@@ -327,6 +332,15 @@ RETURN p.url AS url, collect(DISTINCT s.term) AS terms
 """
 
 # Searches matching a keyword, and the results page they produced.
+RECENT_PAGES = """
+MATCH (p:Page) WHERE p.last_visit >= $since
+RETURN p.url AS url, p.title AS title, p.domain AS domain, p.last_visit AS last_visit
+ORDER BY last_visit DESC
+LIMIT $limit
+"""
+ALL_TAB_URLS = "MATCH (t:Tab) RETURN t.url AS url"
+ALL_REMINDER_TARGETS = "MATCH (r:Reminder)-[:ABOUT]->(x) RETURN DISTINCT coalesce(x.url, x.path) AS location"
+
 FIND_SEARCHES = """
 MATCH (s:Search)-[:RESULTED_IN]->(p:Page)
 WHERE ALL(w IN $words WHERE s.term CONTAINS w)
@@ -603,6 +617,10 @@ def parse_when(value: str | None, *, now: float | None = None) -> int | None:
     return int(dt.timestamp())
 
 
+_WEEKDAYS = {d: i for i, names in enumerate((
+    ("lunes", "monday", "mon"), ("martes", "tuesday", "tue"), ("miércoles", "miercoles", "wednesday", "wed"),
+    ("jueves", "thursday", "thu"), ("viernes", "friday", "fri"), ("sábado", "sabado", "saturday", "sat"),
+    ("domingo", "sunday", "sun"))) for d in names}
 _IN = re.compile(r"^\s*(?:in|en|\+)?\s*(\d+)\s*(m|min|h|d|w)\s*$", re.IGNORECASE)
 
 
@@ -618,6 +636,15 @@ def parse_due(value: str | None, *, now: float | None = None) -> int:
         raise ValueError("Say when: e.g. 'tomorrow', 'in 2h', '2026-12-10T09:00'.")
     base = datetime.fromtimestamp(now)
     nine = base.replace(hour=9, minute=0, second=0, microsecond=0)
+    day = re.sub(r"^(el próximo|el proximo|para el|el|on|this|este|next|for)\s+", "", v)
+    if day in _WEEKDAYS:                                 # 'el viernes' / 'friday' -> next one, 9:00
+        ahead = (_WEEKDAYS[day] - base.weekday()) % 7 or 7
+        return int((nine + timedelta(days=ahead)).timestamp())
+    if re.match(r"^(in|en|\+)?\s*\d", v):                 # 'en 3 días' -> 'en 3d'
+        v = re.sub(r"\s*(minutos?|minutes?|mins?)$", "m", v)
+        v = re.sub(r"\s*(horas?|hours?|hrs?)$", "h", v)
+        v = re.sub(r"\s*(días|dias|día|dia|days?)$", "d", v)
+        v = re.sub(r"\s*(semanas?|weeks?)$", "w", v)
     if v in ("tomorrow", "mañana", "manana"):
         return int((nine + timedelta(days=1)).timestamp())
     if v in ("tonight", "esta noche", "hoy en la noche"):
@@ -1023,7 +1050,7 @@ class Graph:
             "sessions_total": len(sessions),
             "sessions_shown": stories_kept,
             "top_domains": self.top_connected_domains(limit=10)["domains"],
-            "loops": self.open_loops(limit=60)["loops"],
+            "loops": self.open_loops(limit=60, history_days=0)["loops"],
             "nodes": nodes_out,
             "edges": edges_out,
         }
@@ -1033,7 +1060,7 @@ class Graph:
         words = [w for w in keyword.lower().split() if w]
         if not words:
             return {"keyword": keyword, "matches": []}
-        seeds = self.run(FIND_SEED_PAGES, {"words": words, "limit": limit})
+        seeds, expanded = self._with_variants(FIND_SEED_PAGES, keyword, words, limit)
         params_trails = {"gap": SESSION_GAP_SECONDS, "limit": 25}
         matches = []
         for s in seeds:
@@ -1064,7 +1091,32 @@ class Graph:
                 m["page"]["is_results_for"] = searched[m["page"]["url"]]
             if m["page"]["url"] in ann:
                 m["agent_memory"] = ann[m["page"]["url"]]
-        return {"keyword": keyword, "matches": matches}
+        out = {"keyword": keyword, "matches": matches}
+        if expanded:
+            out["expanded_to"] = expanded
+        return out
+
+    def _with_variants(self, query: str, keyword: str, words: list[str], limit: int) -> tuple[list[dict], list[str]]:
+        """
+        Run `query` with the literal words; if nothing matches, retry with bilingual / stemmed variants
+        (topics.variants: "certificaciones" -> certif, exam, course, academy…) and merge what they find.
+        Returns (rows, the variants that matched) so the caller can say what it actually searched for.
+        """
+        rows = self.run(query, {"words": words, "limit": limit})
+        if rows:
+            return rows, []
+        merged: dict[str, dict] = {}
+        used: list[str] = []
+        for v in topics.variants(keyword):
+            found = self.run(query, {"words": v, "limit": limit})
+            if found:
+                used.append(" ".join(v))
+                for r in found:
+                    merged.setdefault(r.get("term") or r["url"], r)
+            if len(merged) >= limit:
+                break
+        ordered = sorted(merged.values(), key=lambda r: -(r.get("last_used") or r.get("last_visit") or 0))
+        return ordered[:limit], used
 
     def top_connected_domains(self, limit: int = 10) -> dict:
         """
@@ -1116,7 +1168,7 @@ class Graph:
         words = [w for w in keyword.lower().split() if w]
         if not words:
             return {"keyword": keyword, "searches": []}
-        rows = self.run(FIND_SEARCHES, {"words": words, "limit": limit * 3})
+        rows, expanded = self._with_variants(FIND_SEARCHES, keyword, words, limit * 3)
         out: list[dict] = []
         seen: set[str] = set()
         for r in rows:
@@ -1139,7 +1191,10 @@ class Graph:
                         "results_page": r["url"], "led_to": after, "downloads": downloads})
             if len(out) >= limit:
                 break
-        return {"keyword": keyword, "searches": out}
+        res = {"keyword": keyword, "searches": out}
+        if expanded:
+            res["expanded_to"] = expanded
+        return res
 
     # -- timeline ------------------------------------------------------------ #
     def timeline(self, start: str | None = None, end: str | None = None, limit: int = 10) -> dict:
@@ -1488,11 +1543,70 @@ class Graph:
             self.run(ARCHIVE_TABS, {"urls": stale, "now": int(now)})
         return len(stale)
 
+    def history_candidates(self, kind: str = "", days: int = 14, limit: int = 8,
+                           now: float | None = None, lang: str = "en") -> list[dict]:
+        """
+        Likely open loops found in plain history (no extension needed): course / certification, form /
+        application and cart pages visited in the last `days`, grouped by site. `known` says whether the
+        user already told us something about them (a note, tag, reminder or saved tab).
+        """
+        now = time.time() if now is None else now
+        kind = loops.normalize_kind(kind)
+        rows = self.run(RECENT_PAGES, {"since": int(now - days * 86400), "limit": 6000})
+        tabbed = {r["url"] for r in self.run(ALL_TAB_URLS)}
+        reminded = {r["location"] for r in self.run(ALL_REMINDER_TARGETS) if r["location"]}
+        groups: dict[str, dict] = {}
+        for r in rows:
+            url, title = r["url"], r["title"] or ""
+            k = loops.classify(url, title)
+            if not loops.is_history_candidate(k, url, title) or (kind and k != kind) or url in tabbed:
+                continue                    # saved tabs are listed on their own
+            domain = r["domain"] or loops.domain_of(url)
+            g = groups.setdefault(loops.site_key(domain), {
+                "site": loops.site_key(domain), "domain": domain, "kind": k, "last": r["last_visit"] or 0,
+                "titles": [], "urls": [], "first_url": {}})
+            g["urls"].append(url)
+            if title and title not in g["titles"]:
+                g["titles"].append(title)
+                g["first_url"][title] = url         # rows are newest first: the latest page with that title
+        ann = self.annotations_for([u for g in groups.values() for u in g["urls"]])
+        out = []
+        for g in groups.values():
+            notes = [ann[u] for u in g["urls"] if u in ann]
+            tags = {t.lower() for a in notes for t in a.get("tags", [])}
+            if tags & {"done", "hecho", "finished", "terminado", "ignore", "ignorar"}:
+                continue                    # the user said it's over
+            _, emoji, prio, _ = loops.KINDS[g["kind"]]
+            head = loops.headline(g["titles"])
+            best = next((g["first_url"][t] for t in g["titles"] if loops._split_title(t)[0] == head), g["urls"][0])
+            out.append({
+                "site": g["site"], "name": loops.site_name(g["titles"], g["domain"]), "title": head, "url": best,
+                "kind": g["kind"], "kind_label": loops.kind_label(g["kind"], lang),
+                "emoji": emoji, "priority": prio, "pages_seen": len(g["urls"]),
+                "examples": [{"title": _clip(t, 90)} for t in g["titles"][:3]],
+                "last_visit": iso(g["last"]), "idle": loops.human_age(now - g["last"], lang),
+                "known": bool(notes) or any(u in tabbed or u in reminded for u in g["urls"]),
+                "notes": [n for a in notes for n in a.get("notes", [])][:2],
+            })
+        # Two sites, one program: "McKinsey Academy" (links.mckinsey.com) vs "McKinsey.Org Forward Program -
+        # McKinsey Academy" (mckinsey.org). Fold a group whose title is just another group's name into it.
+        by_name = {x["name"].lower(): x for x in out}
+        for x in list(out):
+            host = by_name.get((x["title"] or "").lower())
+            if host is not None and host is not x and x in out:
+                host["pages_seen"] += x["pages_seen"]
+                host["known"] = host["known"] or x["known"]
+                host["last_visit"] = max(host["last_visit"] or "", x["last_visit"] or "")
+                out.remove(x)
+        out.sort(key=lambda x: (-x["priority"], -(datetime.fromisoformat(x["last_visit"]).timestamp() if x["last_visit"] else 0)))
+        return out[:limit]
+
     def open_loops(self, kind: str = "", include_done: bool = False, limit: int = 30,
-                   now: float | None = None, lang: str = "en") -> dict:
+                   now: float | None = None, lang: str = "en", history_days: int = 14) -> dict:
         """Pending tabs ranked by importance and staleness, with graph context, plus pending reminders."""
         now = time.time() if now is None else now
         lang = loops.lang_of(lang)
+        kind = loops.normalize_kind(kind)
         statuses = ["open", "parked"] + (["done", "archived"] if include_done else [])
         tabs = self.run(LIST_TABS, {"statuses": statuses})
         archived = 0
@@ -1525,9 +1639,21 @@ class Graph:
         counts: dict[str, int] = {}
         for x in out:
             counts[x["kind"]] = counts.get(x["kind"], 0) + 1
-        return {"loops": out, "by_kind": counts, "reminders": reminders, "archived": archived,
-                "note": "Tabs come from the browser extension (Save / Save & close). 'parked' = saved and closed. "
-                        "Reading/video/other loops untouched for 30 days are archived (include_done=true shows them)."}
+        res = {"loops": out, "by_kind": counts, "reminders": reminders, "archived": archived,
+               "note": "Tabs come from the browser extension (Save / Save & close). 'parked' = saved and closed. "
+                       "Reading/video/other loops untouched for 30 days are archived (include_done=true shows them)."}
+        if history_days:
+            hist = self.history_candidates(kind=kind, days=history_days, now=now, lang=lang)
+            res["recent_in_history"] = hist
+            unknown = [h for h in hist if not h["known"]]
+            if unknown:
+                res["ask_user"] = loops.ask_priority_question([h["name"] for h in unknown[:3]], lang)
+            res["note"] += (" recent_in_history = course / form / cart pages from the last "
+                            f"{history_days} days, found in plain history; 'known' = the user already gave a note, "
+                            "tag or reminder. History can't tell what matters or when it's due: if ask_user is "
+                            "present, ask it (once), then save the answer with remind_me (deadline) or annotate "
+                            "(priority; tag 'done' to drop it).")
+        return res
 
     def remind(self, target: str, text: str, when: str, now: float | None = None) -> dict:
         text = " ".join((text or "").split())

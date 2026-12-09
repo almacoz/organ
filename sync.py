@@ -12,6 +12,7 @@ Everything is local: the temp copy lives in a TemporaryDirectory that is deleted
 from __future__ import annotations
 
 import hashlib
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -46,6 +47,19 @@ _REDIRECT_MASK = 0xC0000000        # client | server redirect qualifiers
 _DOWNLOAD_COMPLETE = 1             # downloads.state
 
 VISIT_CHUNK = 20_000
+#: Relate's unique index on Page.url rejects huge values (e.g. 37 KB Google Image URLs).
+MAX_URL_BYTES = 2048
+
+
+def safe_url(url: str) -> str:
+    """Redact secret params and cap byte length so Relate's `page_url` index never rejects a URL."""
+    u = redact_url(url)
+    raw = u.encode("utf-8")
+    if len(raw) <= MAX_URL_BYTES:
+        return u
+    digest = hashlib.sha256(raw).hexdigest()[:12]
+    head = raw[: MAX_URL_BYTES - 20].decode("utf-8", errors="ignore")
+    return f"{head}#trunc={digest}"
 
 # --------------------------------------------------------------------------- #
 # Locating browser profiles
@@ -173,7 +187,7 @@ _SEARCH_ENGINES: tuple[tuple[str, str, str], ...] = (
 
 
 def normalize_term(term: str) -> str:
-    return " ".join(term.lower().split())
+    return " ".join(term.lower().split())[:500]
 
 
 def search_term_of(url: str) -> str | None:
@@ -327,14 +341,14 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                     continue
                 if is_blocked_url(r["url"], policy):
                     continue
-                url = redact_url(r["url"])            # no tokens / signed links in the graph
+                url = safe_url(r["url"])              # no tokens / signed links / oversized URLs
                 add_page(url, r["title"], chrome_to_unix(r["last_visit_time"]))
                 term = search_term_of(r["url"])
                 if term:
                     add_search(term, url, chrome_to_unix(r["visit_time"]))
                 raw_from = r["from_url"]
                 from_url = (
-                    redact_url(raw_from)
+                    safe_url(raw_from)
                     if is_web_url(raw_from) and not is_blocked_url(raw_from, policy)
                     else ""
                 )
@@ -358,7 +372,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
             if not is_web_url(k["url"]) or not (k["term"] or "").strip() or is_blocked_url(k["url"], policy):
                 continue
             lv = chrome_to_unix(k["last_visit_time"])
-            url = redact_url(k["url"])
+            url = safe_url(k["url"])
             search_pages[url] = {"url": url, "title": k["title"] or "",
                                  "domain": domain_of(url), "last_visit": lv or 0}
             add_search(normalize_term(k["term"]), url, lv)
@@ -383,10 +397,10 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                 "path": path,
                 "mime_type": d["mime_type"] or "",
                 "downloaded_at": chrome_to_unix(d["end_time"]) or started,
-                "source_url": redact_url(d["final_url"]) or "",   # signed S3/GCS links -> REDACTED
+                "source_url": safe_url(d["final_url"]) if d["final_url"] else "",
             })
             # The page the download was started from: tab URL, else HTTP referrer, else tab referrer.
-            origin = redact_url(origin_raw) if origin_raw else None
+            origin = safe_url(origin_raw) if origin_raw else None
             if origin:
                 page_rows.setdefault(origin, {"url": origin, "title": "", "domain": domain_of(origin),
                                               "last_visit": started or 0})
