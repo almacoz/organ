@@ -1,9 +1,14 @@
 # Organ
 
-### A memory layer for your digital life
+### Your browsing as a Neo4j graph, for you and your AI agent
 
-**Agents remember what you tell them. Organ remembers what you do, and keeps it as a graph in
-[Relate by Neo4j](https://relatedb.ai), so every tab keeps its path.**
+**Organ is built on [Relate by Neo4j](https://relatedb.ai)** (embedded, one local `.rl` file, Cypher).
+Every search, page, download and open tab becomes a node, every click an edge, so Cypher paths answer what a
+list of URLs can't: *which of my 40 tabs are the same task?* and *which page did this file come from?*
+Your AI agent reads the same graph through [MCP](https://modelcontextprotocol.io).
+Saving and closing tabs is the entry point; **the graph is the product.**
+
+*Agents remember what you tell them. Organ remembers what you do.*
 
 Built for the Relate by Neo4j Hackathon, theme *"Context, connected"*. Relate mode: **single file**.
 
