@@ -11,7 +11,7 @@ Built for the Relate by Neo4j Hackathon, theme *"Context, connected"*. Relate mo
 > 1. **See it, no install:** open [`demo/index.html`](demo/index.html) (clone or download it) → 🤖 **Agent** tab → ▶ **Play**.
 >    It replays an agent using the real tools on a demo graph.
 > 2. **Run it:** `git clone https://github.com/almacoz/organ && cd organ && ./start.sh` (Windows: `start.cmd`).
->    One command, no questions, demo data, your history is never read. It opens the dashboard.
+>    One command, no questions, demo data, your history is never read, and no API key. It opens the dashboard.
 > 3. **Where Relate matters:** [Threads](#-threads-which-of-my-40-tabs-are-the-same-task) (hub-pruned neighbourhood
 >    expansion in Cypher) and [Where did this come from?](#-where-did-this-come-from) (paths with a session predicate).
 
@@ -211,6 +211,23 @@ The pieces that exist: the session predicate that rebuilds a trail in order, `tr
 shield, the viewer replay, and `mcp --trace`, which already records every tool call an agent makes on Organ. What
 is missing is the `actor` tag and a collector for agent-driven browsers, whose visits don't reach the Chrome
 history Organ reads today.
+
+## What it uses, API keys and AI disclosure
+
+- **Relate capabilities:** embedded single-file mode (`.rl`) through the `relate-db` Python package, Cypher
+  (`MERGE`, variable-length paths, `shortestPath`, `COUNT {}` subqueries), read-only connections, and an MCP server
+  that exposes the graph to agents.
+- **Third-party:** the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (`mcp`), a
+  Chrome Manifest V3 extension, and optionally [Ollama](https://ollama.com) for the offline chat. The viewer is one
+  local HTML file with no external requests.
+- **API keys: none needed.** Organ itself never calls an LLM. The agent is whatever MCP client you already use
+  (Claude Desktop, Cursor, Codex): you configure that client with your own account, and Organ only answers its
+  tool calls. The optional offline chat (`./organ chat`) uses a local Ollama model, default `qwen2.5:7b`, with no key.
+  The demo replay in `demo/index.html` needs neither.
+- **AI-assisted development:** a large part of the code, tests and documentation was written with AI help.
+  Claude (Anthropic) was the main coding assistant and Gemini helped polish README text. The idea, the design
+  decisions and the testing on real browsing history are mine. All work was done during the Contest Period (first
+  commit December 8, 2026).
 
 ## More
 
