@@ -1,6 +1,6 @@
 # Embedded graph database (PyPI name is "relate-db"; the import name is "relate").
 # NOTE: the unrelated package called "relate" on PyPI is NOT this one.
-relate-db>=1.6.0
+relate-db>=1.6.0,<1.7   # tested on 1.6.0; a newer minor could change index limits
 
 # Official MCP Python SDK. FastMCP lives in mcp.server.fastmcp on the 1.x line;
 # mcp 2.x renamed it to MCPServer, so we pin below 2.
