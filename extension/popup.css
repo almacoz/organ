@@ -11,7 +11,13 @@ body { margin: 0; width: 380px; font: 13px/1.4 system-ui, -apple-system, "Segoe 
        background: var(--bg); color: var(--text); }
 body.full { width: auto; max-width: 720px; margin: 24px auto; font-size: 14px; }
 header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
-.status { margin-left: auto; font-size: 11px; color: var(--muted); }
+.lang-switch { display: inline-flex; margin-left: auto; background: var(--surface); border: 1px solid var(--border);
+               border-radius: 7px; padding: 2px; gap: 2px; }
+.lang-switch button { border: none; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 700;
+                      padding: 2px 6px; border-radius: 5px; line-height: 1.2; }
+.lang-switch button:hover { color: var(--text); }
+.lang-switch button.active { background: var(--accent); color: #fff; }
+.status { font-size: 11px; color: var(--muted); }
 .status.ok::before { content: "●"; color: var(--ok); margin-right: 4px; }
 .status.off::before { content: "●"; color: #dc2626; margin-right: 4px; }
 section { padding: 10px 14px; }
@@ -49,3 +55,5 @@ footer { padding: 8px 14px 12px; font-size: 11px; border-top: 1px solid var(--bo
 .thread ul { margin: 4px 0 0; padding-left: 16px; }
 .thread li a { font-weight: 500; }
 #pin-opt{display:block;margin:6px 0}#pin-opt[hidden]{display:none}
+
+.opt { display: block; margin: 8px 0 0; font-size: 12px; color: #4b5563; cursor: pointer; }

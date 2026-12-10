@@ -1,13 +1,20 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 if (new URLSearchParams(location.search).get("full")) document.body.classList.add("full");
-document.documentElement.lang = BG_LANG;
-document.title = T.pageTitle;
-document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T[el.dataset.t]; });
-document.querySelectorAll("[data-tip]").forEach(el => { el.title = T[el.dataset.tip]; });
 
-const ORDER = ["course", "shopping", "application", "work", "reading", "video", "other"];
-const GROUP = T.groups;
+const ORDER = ["course", "shopping", "application", "work", "reading", "video", "research", "other"];
+
+function applyTranslations() {
+  document.documentElement.lang = BG_LANG;
+  document.title = T.pageTitle;
+  document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T[el.dataset.t]; });
+  document.querySelectorAll("[data-tip]").forEach(el => { el.title = T[el.dataset.tip]; });
+  document.querySelectorAll(".lang-switch button[data-lang]").forEach(b => {
+    const on = b.dataset.lang === BG_LANG;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+}
 
 function say(text, isErr = false) {
   const m = $("msg");
@@ -78,7 +85,7 @@ async function loadLoops() {
   for (const kind of ORDER) {
     const group = loops.filter(l => (l.kind || "other") === kind);
     if (!group.length) continue;
-    html += `<div class="group">${GROUP[kind]} (${group.length})</div>` + group.map(loopCard).join("");
+    html += `<div class="group">${T.groups[kind]} (${group.length})</div>` + group.map(loopCard).join("");
   }
   $("loops").innerHTML = html || `<p class="muted">${T.empty}</p>`;
   $("archived").hidden = !res.archived;
@@ -136,7 +143,7 @@ $("btn-save").addEventListener("click", async () => {
   say(T.saving);
   const r = await ask("save");
   if (!r || !r.ok) return say(r ? r.error : T.error, true);
-  say(T.saved(r.result.saved_count));
+  say(T.saved(r.result.saved_count) + ((r.result.snapshots || []).length ? T.snapped(r.result.snapshots.length) : ""));
   refresh();
 });
 
@@ -158,7 +165,7 @@ $("btn-park").addEventListener("click", async () => {
 $("pin-chk").addEventListener("change", () => {
   $("confirm-text").innerHTML = T.confirm(lastCount.closable + ($("pin-chk").checked ? lastCount.pinned : 0));
 });
-$("btn-dash").addEventListener("click", () => chrome.tabs.create({ url: "http://127.0.0.1:47811/" }));
+$("btn-dash").addEventListener("click", () => chrome.tabs.create({ url: `http://127.0.0.1:47811/?lang=${BG_LANG}` }));
 $("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });
 $("btn-park-yes").addEventListener("click", async () => {
   $("confirm").hidden = true;
@@ -168,7 +175,36 @@ $("btn-park-yes").addEventListener("click", async () => {
 });
 
 const closedN = new URLSearchParams(location.search).get("closed");
-if (closedN) say(T.closedMsg(Number(closedN) || 0));
+const aiKept = Number(new URLSearchParams(location.search).get("aikept")) || 0;
+function showClosedBanner() {
+  if (closedN) say(T.closedMsg(Number(closedN) || 0) + (aiKept ? T.aiKept(aiKept) : ""));
+}
+
+document.querySelectorAll(".lang-switch button[data-lang]").forEach(b => {
+  b.addEventListener("click", async () => {
+    if (b.dataset.lang === BG_LANG) return;
+    await setLang(b.dataset.lang);
+    applyTranslations();
+    showClosedBanner();
+    countTabs();
+    showReopen();
+    refresh();
+  });
+});
+
+// Opt-in: the checkbox is the user gesture Chrome needs to show its permission prompt.
+async function showCapture() {
+  $("capture-chk").checked = await captureAllowed();
+}
+$("capture-chk").addEventListener("change", async e => {
+  const on = e.target.checked;
+  try {
+    const ok = on ? await chrome.permissions.request({ origins: AI_ORIGINS }) : (await chrome.permissions.remove({ origins: AI_ORIGINS }), false);
+    await chrome.storage.local.set({ captureAI: !!ok });
+  } catch (err) { say(String(err.message || err), true); }
+  showCapture();
+});
+showCapture();
 
 async function showReopen() {
   const { lastClosed } = await chrome.storage.local.get("lastClosed");
@@ -186,8 +222,13 @@ $("btn-discard").addEventListener("click", async () => {
   const r = await ask("discard");
   if (r && r.ok) say(T.discarded(r.result.discarded)); else say(r ? r.error : T.error, true);
 });
-showReopen();
-
-countTabs();
-refresh();
-ask("nudgeNow");   // a reminder that just came due shows up now, not at the next poll
+applyTranslations();
+loadLang().then(() => {
+  applyTranslations();
+  showClosedBanner();
+  showCapture();
+  showReopen();
+  countTabs();
+  refresh();
+  ask("nudgeNow");   // a reminder that just came due shows up now, not at the next poll
+});

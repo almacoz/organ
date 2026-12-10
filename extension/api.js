@@ -1,15 +1,43 @@
 // Shared by the service worker and the popup. Talks ONLY to the local bridge (`python cli.py serve`).
 const BG_API = "http://127.0.0.1:47811";
 
+// Each Chrome profile has its own isolated chrome.storage.local, so a stable per-profile id
+// keeps saved tabs, open loops and nudges separated across Google accounts without extra permissions.
+let _profileIdPromise = null;
+function bgProfileId() {
+  if (!_profileIdPromise) {
+    _profileIdPromise = (async () => {
+      try {
+        const { organProfileId } = await chrome.storage.local.get("organProfileId");
+        if (organProfileId) return organProfileId;
+        const bytes = new Uint8Array(6);
+        crypto.getRandomValues(bytes);
+        const id = "ext:" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+        await chrome.storage.local.set({ organProfileId: id });
+        return id;
+      } catch (_) {
+        return "";
+      }
+    })();
+  }
+  return _profileIdPromise;
+}
+
 async function bgApi(path, body) {
+  await loadLang();
+  const profileId = await bgProfileId();
+  const headers = { "X-BrowserGraph": "1", "Content-Type": "application/json" };
+  if (profileId) headers["X-Organ-Profile"] = profileId;
   const init = {
     method: body === undefined ? "GET" : "POST",
-    headers: { "X-BrowserGraph": "1", "Content-Type": "application/json" },
+    headers,
   };
   if (body !== undefined) init.body = JSON.stringify(body);
+  const sep = path.includes("?") ? "&" : "?";
+  const qs = `lang=${encodeURIComponent(BG_LANG)}` + (profileId ? `&profile=${encodeURIComponent(profileId)}` : "");
   let res;
   try {
-    res = await fetch(BG_API + path + (path.includes("?") ? "&" : "?") + "lang=" + BG_LANG, init);
+    res = await fetch(BG_API + path + sep + qs, init);
   } catch (e) {
     throw new Error(T.noBridge);
   }
@@ -23,17 +51,29 @@ const TRACKABLE = /^(https?|file):/i;
 // Send every open tab to the graph. With close=true: mark them parked, then close the ones the
 // server confirmed it saved (never pinned tabs, never tabs playing audio), leaving one tab open
 // with the list of pending things.
-async function bgSnapshot(close, includePinned) {
+async function bgSnapshot(close, includePinned, capture) {
   const tabs = await chrome.tabs.query({});
-  const payload = tabs
-    .filter(t => t.url && TRACKABLE.test(t.url))
-    .map(t => ({ url: t.url, title: t.title || "", lastAccessed: t.lastAccessed || 0,
-                 pinned: !!t.pinned && !includePinned, audible: !!t.audible }));
-  const res = await bgApi("/tabs", { tabs: payload, close: !!close });
+  const doCapture = !!capture && await captureAllowed();
+  const payload = [];
+  for (const t of tabs.filter(t => t.url && TRACKABLE.test(t.url))) {
+    const e = { url: t.url, title: t.title || "", lastAccessed: t.lastAccessed || 0,
+                pinned: !!t.pinned && !includePinned, audible: !!t.audible };
+    if (doCapture && isAiThread(t.url)) {
+      const snap = await captureTab(t);
+      if (snap) e.snapshot = snap;
+    }
+    payload.push(e);
+  }
+  const res = await bgApi("/tabs", { tabs: payload, close: !!close, capture: doCapture });
   if (close) {
     const saved = new Set(res.saved || []);
-    const toClose = tabs.filter(t => t.url && (includePinned || !t.pinned) && !t.audible && saved.has(t.url.split("#")[0]));
-    const hub = await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?full=1&closed=${toClose.length}`), active: true });
+    const stored = new Set(res.snapshots || []);
+    // With capture on, an AI thread whose text was not stored stays open: closing it could lose the research.
+    const heldOpen = t => doCapture && isAiThread(t.url) && !stored.has(t.url.split("#")[0]);
+    const candidates = tabs.filter(t => t.url && (includePinned || !t.pinned) && !t.audible && saved.has(t.url.split("#")[0]));
+    const toClose = candidates.filter(t => !heldOpen(t));
+    const aiKept = candidates.length - toClose.length;
+    const hub = await chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?full=1&closed=${toClose.length}&aikept=${aiKept}`), active: true });
     const closing = toClose.filter(t => t.id !== hub.id);
     const ids = closing.map(t => t.id);
     // Remember the batch so "Reopen the N I closed" can undo it (exact URLs, original order).
@@ -41,6 +81,7 @@ async function bgSnapshot(close, includePinned) {
     if (ids.length) await chrome.tabs.remove(ids);
     res.closed = ids.length;
     res.kept = tabs.length - ids.length;
+    res.ai_kept_open = aiKept;
   }
   return res;
 }

@@ -1,8 +1,5 @@
-// UI strings. English by default; Spanish when the browser's UI language is Spanish.
-const BG_LANG = (() => {
-  const l = ((self.chrome && chrome.i18n && chrome.i18n.getUILanguage()) || self.navigator?.language || "en").toLowerCase();
-  return l.startsWith("es") ? "es" : "en";
-})();
+// UI strings. English by default; user can switch EN / ES in the popup (persisted per profile).
+let BG_LANG = "en";
 
 const STRINGS = {
   en: {
@@ -29,11 +26,13 @@ const STRINGS = {
     nothingToClose: (p, s) => `Saved ${s} tabs, closed none: ` + (p ? `${p} are pinned, and Organ never closes pinned tabs. Unpin the ones you want it to close.` : "there are no web pages to close."), closing: "Saving and closing…",
     closedMsg: n => `You closed ${n} tabs. They're saved in your graph; here is what's still pending.`,
     reopen: n => `↺ Reopen the ${n} I closed`, reopened: n => `Reopened ${n} tabs in a collapsed group, unloaded: they use memory only when you click one.`,
+    capture: "Also save the text of AI threads", captureTip: "Opt-in. Only when you press Save: copies the visible text of Google AI Mode, ChatGPT, Claude, Gemini and Perplexity chats (secrets and emails removed, 8 KB max) so you keep them even if the link expires. Chrome asks for permission on those sites.",
+    snapped: n => ` · text of ${n} AI thread${n === 1 ? "" : "s"} saved`, aiKept: n => ` ${n} AI thread${n === 1 ? "" : "s"} stayed open because its text could not be saved.`,
     discard: "🧹 Free memory", discardTip: "Unload background tabs from memory without closing them",
     discarded: n => n ? `Freed ${n} background tabs (they reload when you click them).` : "Nothing to free.",
     archived: n => `${n} old reading/video tabs archived (30+ days untouched).`,
     groups: { course: "🎓 Courses & certifications", shopping: "🛒 Purchases", application: "📝 Forms & applications",
-              work: "🛠 Work", reading: "📖 To read", video: "▶️ To watch", other: "🔖 Other" },
+              work: "🛠 Work", reading: "📖 To read", video: "▶️ To watch", research: "🔬 AI research", other: "🔖 Other" },
     btnOpen: "Open", btnDone: "Done ✓", error: "Error",
   },
   es: {
@@ -60,12 +59,46 @@ const STRINGS = {
     nothingToClose: (p, s) => `Guardé ${s} pestañas y no cerré ninguna: ` + (p ? `${p} están fijadas, y Organ nunca cierra las fijadas. Desfija las que quieras que cierre.` : "no hay páginas web para cerrar."), closing: "Guardando y cerrando…",
     closedMsg: n => `Cerraste ${n} pestañas. Están guardadas en tu grafo; aquí está lo que quedó pendiente.`,
     reopen: n => `↺ Reabrir las ${n} que cerré`, reopened: n => `Reabiertas ${n} pestañas en un grupo plegado, sin cargar: solo usan memoria cuando haces clic en una.`,
+    capture: "Guardar también el texto de los hilos de IA", captureTip: "Opcional. Solo cuando pulsas Guardar: copia el texto visible de chats de Google AI Mode, ChatGPT, Claude, Gemini y Perplexity (sin secretos ni correos, máx. 8 KB) para conservarlos aunque el enlace expire. Chrome pide permiso para esos sitios.",
+    snapped: n => ` · texto de ${n} hilo${n === 1 ? "" : "s"} de IA guardado`, aiKept: n => ` ${n} hilo${n === 1 ? "" : "s"} de IA se quedó abierto porque no se pudo guardar su texto.`,
     discard: "🧹 Liberar memoria", discardTip: "Descarga de memoria las pestañas en segundo plano sin cerrarlas",
     discarded: n => n ? `Liberadas ${n} pestañas en segundo plano (se recargan al hacer clic).` : "No hay nada que liberar.",
     archived: n => `${n} lecturas/videos viejos archivados (30+ días sin tocar).`,
     groups: { course: "🎓 Cursos y certificaciones", shopping: "🛒 Compras", application: "📝 Formularios y postulaciones",
-              work: "🛠 Trabajo", reading: "📖 Para leer", video: "▶️ Para ver", other: "🔖 Otros" },
+              work: "🛠 Trabajo", reading: "📖 Para leer", video: "▶️ Para ver", research: "🔬 Investigación con IA", other: "🔖 Otros" },
     btnOpen: "Abrir", btnDone: "Hecho ✓", error: "Error",
   },
 };
-const T = STRINGS[BG_LANG];
+let T = STRINGS[BG_LANG];
+
+function _applyLangCode(lang) {
+  BG_LANG = lang === "es" ? "es" : "en";
+  T = STRINGS[BG_LANG];
+  return BG_LANG;
+}
+
+let _langLoaded = false;
+async function loadLang() {
+  if (_langLoaded) return BG_LANG;
+  try {
+    const { organLang } = await chrome.storage.local.get("organLang");
+    if (organLang === "en" || organLang === "es") _applyLangCode(organLang);
+  } catch (_) {}
+  _langLoaded = true;
+  return BG_LANG;
+}
+
+async function setLang(lang) {
+  const code = _applyLangCode(lang);
+  _langLoaded = true;
+  try { await chrome.storage.local.set({ organLang: code }); } catch (_) {}
+  return code;
+}
+
+if (self.chrome && chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.organLang && changes.organLang.newValue) {
+      _applyLangCode(changes.organLang.newValue);
+    }
+  });
+}

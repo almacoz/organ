@@ -98,13 +98,14 @@ def _dump(obj) -> None:
 
 def cmd_timeline(args: argparse.Namespace) -> int:
     def run(g):
-        res = g.timeline(args.start, args.end, limit=args.limit)
+        res = g.timeline(args.start, args.end, limit=args.limit, profile=args.profile or "")
         if args.json or "error" in res:
             _dump(res)
             return 0
         print(f"{res['sessions_found']} session(s) between {res['from']} and {res['to']}")
         for s in res["sessions"]:
-            print(f"\n🕒 {s['start']}  ({s['minutes']} min, {s['pages_visited']} pages, {', '.join(s['top_domains'])})")
+            prof = f" [{s['profile']}]" if s.get("profile") else ""
+            print(f"\n🕒 {s['start']}{prof}  ({s['minutes']} min, {s['pages_visited']} pages, {', '.join(s['top_domains'])})")
             if s["searched_for"]:
                 print("   🔍 " + " / ".join(f'"{t}"' for t in s["searched_for"]))
             print(f"   {s['summary']}")
@@ -177,11 +178,12 @@ def _print_loops(res: dict) -> None:
 
 def cmd_loops(args: argparse.Namespace) -> int:
     def run(g):
+        prof = getattr(args, "profile", None) or ""
         if args.nudges:
-            for n in g.due_nudges(mark=False, max_items=10):
+            for n in g.due_nudges(mark=False, max_items=10, profile=prof):
                 print(f"{n['title']}: {n['message']}")
             return 0
-        res = g.open_loops(kind=args.kind or "", include_done=args.all, limit=args.limit)
+        res = g.open_loops(kind=args.kind or "", include_done=args.all, limit=args.limit, profile=prof)
         _dump(res) if args.json else _print_loops(res)
         return 0
     return _with_graph(run, args.db)
@@ -189,7 +191,7 @@ def cmd_loops(args: argparse.Namespace) -> int:
 
 def cmd_threads(args: argparse.Namespace) -> int:
     def run(g):
-        res = g.loop_threads(max_hops=args.hops, limit=args.limit)
+        res = g.loop_threads(max_hops=args.hops, limit=args.limit, profile=getattr(args, "profile", None) or "")
         if args.json:
             _dump(res)
             return 0
@@ -211,13 +213,14 @@ def cmd_threads(args: argparse.Namespace) -> int:
 
 def cmd_resume(args: argparse.Namespace) -> int:
     def run(g):
-        res = g.resume_candidates(days=args.days, limit=args.limit)
+        res = g.resume_candidates(days=args.days, limit=args.limit, profile=getattr(args, "profile", None) or "")
         if args.json:
             _dump(res)
             return 0
         print(res["ask"] + "\n")
         for c in res["candidates"]:
-            print("↩️ " + c["summary"])
+            prof = f" [{c['profile']}]" if c.get("profile") else ""
+            print(f"↩️ {c['summary']}{prof}")
             for p in c["last_pages"]:
                 print(f"     · {p['title'][:80]}")
             for t in c["pending_tabs"]:
@@ -243,7 +246,8 @@ def cmd_view(args: argparse.Namespace) -> int:
 
     try:
         with open_graph(args.db, read_only=True) as g:
-            data = g.export_graph(max_pages=args.max_pages, query=args.query, max_stories=args.max_stories)
+            data = g.export_graph(max_pages=args.max_pages, query=args.query, max_stories=args.max_stories,
+                                  profile=getattr(args, "profile", None) or "")
     except (GraphNotFoundError, GraphLockedError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -619,6 +623,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     v = sub.add_parser("view", help="export a standalone interactive HTML story & graph explorer")
     v.add_argument("--query", help="optional topic/file/domain filter to focus the exported stories")
+    v.add_argument("--profile", help="optional browser profile/account filter (e.g. 'Work', 'Profile 4')")
     v.add_argument("--out", default="browsergraph.html", help="output HTML file path (default: browsergraph.html)")
     v.add_argument("--max-pages", type=int, default=400, help="max Page nodes across all stories (default: 400)")
     v.add_argument("--max-stories", type=int, default=60, help="newest N browsing sessions to include (default: 60)")
@@ -634,6 +639,7 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("timeline", help="what was I doing? sessions with searches and downloads")
     t.add_argument("--start", help="ISO date/time, 'today', 'yesterday' or relative like 24h / 7d (default: 24h before end)")
     t.add_argument("--end", help="same formats (default: now)")
+    t.add_argument("--profile", help="optional browser profile/account filter")
     t.add_argument("--limit", type=int, default=10, help="most recent N sessions")
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=cmd_timeline)
@@ -672,7 +678,8 @@ def build_parser() -> argparse.ArgumentParser:
     sv.set_defaults(func=cmd_serve)
 
     lp = sub.add_parser("loops", help="open loops: saved tabs and reminders, with their graph context")
-    lp.add_argument("--kind", choices=["course", "shopping", "application", "work", "reading", "video", "other"])
+    lp.add_argument("--kind", choices=["course", "shopping", "application", "work", "reading", "video", "research", "other"])
+    lp.add_argument("--profile", help="optional browser profile/account filter")
     lp.add_argument("--all", action="store_true", help="include finished ones")
     lp.add_argument("--nudges", action="store_true", help="show what would be notified now (does not mark)")
     lp.add_argument("--limit", type=int, default=30)
@@ -680,12 +687,14 @@ def build_parser() -> argparse.ArgumentParser:
     lp.set_defaults(func=cmd_loops)
 
     th = sub.add_parser("threads", help="group pending items into threads linked by short graph paths that avoid hubs")
+    th.add_argument("--profile", help="optional browser profile/account filter")
     th.add_argument("--hops", type=int, default=4)
     th.add_argument("--limit", type=int, default=30)
     th.add_argument("--json", action="store_true")
     th.set_defaults(func=cmd_threads)
 
     rs = sub.add_parser("resume", help="topics you worked on and left for a day or more, and where you stopped")
+    rs.add_argument("--profile", help="optional browser profile/account filter")
     rs.add_argument("--days", type=int, default=45)
     rs.add_argument("--limit", type=int, default=4)
     rs.add_argument("--json", action="store_true")

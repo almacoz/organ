@@ -1,5 +1,5 @@
 // Organ service worker: periodic tab snapshots + reminder notifications.
-importScripts("i18n.js", "api.js");
+importScripts("i18n.js", "api.js", "capture.js");
 
 const SNAPSHOT_MIN = 10;   // keep the graph's view of open tabs fresh
 const NUDGE_MIN = 5;       // ask the bridge what deserves a reminder (cheap: ~6 ms; daily caps live server-side)
@@ -73,8 +73,8 @@ chrome.notifications.onButtonClicked.addListener(async (nid, idx) => {
 // The popup asks the worker to do the work, so closing tabs finishes even if the popup closes.
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   const run = {
-    save: () => bgSnapshot(false),
-    park: () => bgSnapshot(true, !!msg.includePinned),
+    save: () => bgSnapshot(false, false, true),            // capture only on an explicit click
+    park: () => bgSnapshot(true, !!msg.includePinned, true),
     nudgeNow: () => pollNudges(),
     reopen: () => bgReopenLast(),
     discard: () => bgDiscard(),

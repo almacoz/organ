@@ -26,13 +26,14 @@ KINDS: dict[str, tuple[str, str, int, int | None]] = {
     "work":        ("work", "🛠", 2, 2 * DAY),
     "reading":     ("reading", "📖", 1, 3 * DAY),
     "video":       ("video", "▶️", 1, 3 * DAY),
+    "research":    ("AI research thread", "🔬", 2, None),   # never nudged on its own; suggest_resume covers it
     "other":       ("other", "🔖", 0, None),
 }
 _LABELS_ES = {"course": "curso / certificación", "shopping": "compra", "application": "formulario / postulación",
-              "work": "trabajo", "reading": "lectura", "video": "video", "other": "otro"}
+              "work": "trabajo", "reading": "lectura", "video": "video", "research": "hilo de investigación con IA", "other": "otro"}
 
 #: Low-stakes loops nobody touched for this long are archived: out of the list, no more nudges.
-ARCHIVE_KINDS = ("reading", "video", "other")
+ARCHIVE_KINDS = ("reading", "video", "research", "other")
 ARCHIVE_AFTER = 30 * DAY
 #: Rule-based tab nudges per day (reminders the user asked for are always delivered). Beyond it: one digest.
 DAILY_TAB_NUDGES = 3
@@ -40,6 +41,25 @@ DAILY_TAB_NUDGES = 3
 
 _SEARCH_PAGE = re.compile(r"(google|bing|duckduckgo|yahoo|yandex|ecosia|brave)\.[a-z.]+/(search|html)|[?&]q=|"
                           r"mail\.google\.|outlook\.(live|office)\.", re.I)
+#: AI conversations worth keeping: Google AI Mode (udm=50), ChatGPT, Claude, Gemini, Perplexity threads.
+_AI_THREAD = re.compile(
+    r"google\.[a-z.]+/search\?(?:[^#]*&)?udm=50(?:[&#]|$)"
+    r"|(?:^|//)(?:www\.)?chatgpt\.com/(?:g/[^/?#]+/)?c/[\w-]"
+    r"|(?:^|//)chat\.openai\.com/c/[\w-]"
+    r"|(?:^|//)claude\.ai/chat/[\w-]"
+    r"|(?:^|//)gemini\.google\.com/(?:app|gem/[^/?#]+)/[\w-]"
+    r"|(?:^|//)(?:www\.)?perplexity\.ai/search/[\w-]", re.I)
+
+
+def is_ai_thread(url: str) -> bool:
+    return bool(url) and bool(_AI_THREAD.search(url))
+
+
+def is_search_page(url: str) -> bool:
+    """A search-results page. An AI thread is research, not a search page, even on google.com/search."""
+    return bool(_SEARCH_PAGE.search(url or "")) and not is_ai_thread(url)
+
+
 _CART = re.compile(r"/(cart|checkout|carrito|basket|cesta|pago|payment)\b", re.I)
 
 
@@ -117,6 +137,8 @@ _TAB_NOISE_TITLE = re.compile(r"\b(sign ?in|log ?in|sign ?up|iniciar sesi[oó]n|
 def is_tab_noise(tab: dict) -> bool:
     """Pinned tabs, searches, homepages, feeds and login screens never count as pending."""
     url, title = tab.get("url") or "", tab.get("title") or ""
+    if is_ai_thread(url) or tab.get("kind") == "research":
+        return bool(tab.get("pinned"))
     return bool(tab.get("pinned") or _SEARCH_PAGE.search(url) or _TAB_NOISE_URL.search(url)
                 or _TAB_NOISE_TITLE.search(title))
 
@@ -153,6 +175,7 @@ _KIND_ALIASES = {
     "work": ("trabajo", "dev", "code", "docs"),
     "reading": ("read", "article", "articles", "lectura", "leer", "articulo", "paper", "papers"),
     "video": ("videos", "watch", "youtube", "ver"),
+    "research": ("investigacion", "investigación", "ai", "ia", "thread", "hilo", "hilos", "chat", "conversation"),
 }
 
 
@@ -178,7 +201,9 @@ def is_archivable(loop: dict, now: float) -> bool:
     return (loop.get("kind") or "other") in ARCHIVE_KINDS and now - idle_since(loop) >= ARCHIVE_AFTER
 
 _RULES: list[tuple[str, re.Pattern, re.Pattern | None]] = [
-    # (kind, URL pattern, title pattern)
+    # (kind, URL pattern, title pattern). The AI-thread rule goes first and ignores titles: a thread
+    # titled "curso de Python" is research, not a course.
+    ("research", _AI_THREAD, None),
     ("shopping", re.compile(r"/(cart|checkout|carrito|basket|bag|cesta|pago)\b|amazon\.|mercadolibre\.|mercadolivre\."
                             r"|aliexpress\.|ebay\.|temu\.|shein\.|etsy\.|falabella\.|exito\.com|alkosto\.|"
                             r"myshopify\.com|bestbuy\.|walmart\.", re.I),
@@ -255,6 +280,7 @@ _TEMPLATES = {
         "work": "«{title}» is still pending ({age}).",
         "reading": "Still to read: «{title}» ({age}).",
         "video": "Still to watch: «{title}» ({age}).",
+        "research": "Research thread «{title}» is still saved ({age}).",
         "other": "«{title}» is still saved ({age}).",
         "searched": " You got there searching \"{term}\".",
         "downloaded": " You downloaded {file} from it.",
@@ -276,6 +302,7 @@ _TEMPLATES = {
         "work": "«{title}» sigue pendiente ({age}).",
         "reading": "Pendiente de leer: «{title}» ({age}).",
         "video": "Pendiente de ver: «{title}» ({age}).",
+        "research": "El hilo de investigación «{title}» sigue guardado ({age}).",
         "other": "«{title}» sigue guardado ({age}).",
         "searched": " Llegaste buscando \"{term}\".",
         "downloaded": " Desde ahí bajaste {file}.",

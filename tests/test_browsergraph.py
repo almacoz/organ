@@ -798,3 +798,281 @@ def test_resume_candidates_group_sessions_by_topic_and_say_where_it_stopped(demo
         got = {c["topic"]: c for c in g.resume_candidates(limit=6)["candidates"]}
     assert [p["title"] for p in got["sqlite database is locked python"]["pending_tabs"]] == ["Python SQLite: database is locked"]
     assert es["ask"].startswith("¿Quieres retomar «") and "días" in es["candidates"][0]["summary"]
+
+
+# ------------------------------------------- AI threads, long URLs, snapshots ----
+
+AI_MODE = ("https://www.google.com/search?q=" + "hnsw+index+tuning+" * 30 + "&oq=hnsw&sourceid=chrome&udm=50"
+           "&mtid=MT123&mstk=" + "A" * 3000 + "&ved=" + "v" * 800)
+CHATGPT = "https://chatgpt.com/c/6a1b2c3d-0000-4000-8000-123456789abc"
+
+
+def test_ai_threads_are_recognised_and_not_noise():
+    import loops
+    for u in (AI_MODE, CHATGPT, "https://chatgpt.com/g/g-abc/c/123", "https://claude.ai/chat/9f1c-22",
+              "https://gemini.google.com/app/abc123", "https://www.perplexity.ai/search/what-is-hnsw-x1"):
+        assert loops.is_ai_thread(u), u
+        assert not loops.is_tab_noise({"url": u, "title": "Sign in"}), u
+        assert loops.classify(u, "Curso de Python – Módulo 2") == "research"      # titles never win
+    assert loops.is_tab_noise({"url": CHATGPT, "pinned": True})
+    for u in ("https://www.google.com/search?q=hnsw", "https://www.perplexity.ai/search?q=hnsw",
+              "https://claude.ai/new", "https://gemini.google.com/app", "https://chatgpt.com/"):
+        assert not loops.is_ai_thread(u), u
+    assert loops.is_search_page("https://www.google.com/search?q=hnsw") and not loops.is_search_page(AI_MODE)
+
+
+def test_shorten_url_caps_bytes_and_keeps_ai_mode_params():
+    import urlkey
+    from urllib.parse import parse_qs, urlsplit
+    short = "https://example.com/a?b=1"
+    assert urlkey.shorten_url(short) == short
+    key = urlkey.shorten_url(AI_MODE)
+    assert len(key.encode()) <= urlkey.MAX_KEY_BYTES and "#trunc=" in key
+    q = parse_qs(urlsplit(key).query)
+    assert q["udm"] == ["50"] and q["mtid"] == ["MT123"] and q["mstk"] == ["A" * 3000]
+    assert urlkey.shorten_url(AI_MODE) == key                                    # stable
+    huge = "https://www.google.com/imghp?q=" + "é" * 20000
+    k2 = urlkey.shorten_url(huge)
+    assert len(k2.encode()) <= urlkey.MAX_KEY_BYTES and k2.encode().decode("utf-8")
+    giant_token = AI_MODE.replace("A" * 3000, "A" * 6000)                        # mstk alone can't fit: generic cut
+    assert len(urlkey.shorten_url(giant_token).encode()) <= urlkey.MAX_KEY_BYTES
+    import sync as sync_mod
+    assert sync_mod.safe_url(AI_MODE) == key                                     # history and tabs share one key
+
+
+def test_save_tabs_survives_giant_urls_and_closes_only_what_it_can_reopen(writable):
+    now = time.time()
+    giant = "https://www.google.com/imghp?q=" + "x" * 40000
+    secret = "https://example.com/a?token=abc&q=" + "y" * 5000
+    tabs = [{"url": u, "title": t} for u, t in
+            [("https://www.udemy.com/course/x", "x"), (giant, "images"), (AI_MODE, "AI Mode"), (secret, "secret")]]
+    with open_graph(writable) as g:
+        res = g.save_tabs(tabs, close=True, now=now)
+        loops_ = {x["id"]: x for x in g.open_loops(now=now, history_days=0)["loops"]}
+    assert "https://www.udemy.com/course/x" in res["saved"]
+    assert AI_MODE in res["saved"] and giant in res["saved"]         # exact URLs, so the extension can match its tabs
+    assert secret not in res["saved"]                                 # redacted -> cannot be reopened intact
+    ai = next(x for x in loops_.values() if x["kind"] == "research" and "mtid=MT123" in x["url"])
+    assert ai["url"] == AI_MODE.split("#")[0]                        # the popup reopens the exact URL
+
+
+def test_snapshot_is_opt_in_sanitized_and_searchable(writable, monkeypatch, tmp_path):
+    import privacy
+    monkeypatch.setenv("ORGAN_PRIVACY_CONFIG", str(tmp_path / "none.json"))
+    now = time.time()
+    text = ("Q: how does HNSW pick entry points?\nA: it descends from the top layer.\n"
+            "my key sk-ant-" + "a" * 30 + " mail me at alex@example.com​\n" + "filler line\n" * 2000)
+    snap = {"text": text}
+    with open_graph(writable) as g:
+        # without capture=True (background snapshot) nothing is stored
+        assert g.save_tabs([{"url": CHATGPT, "title": "HNSW chat", "snapshot": snap}], now=now)["snapshots"] == []
+        assert g.get_snapshot(CHATGPT).get("error")
+        # not an AI thread, or a blocked domain: refused even with capture=True
+        r = g.save_tabs([{"url": "https://example.com/x", "title": "x", "snapshot": snap},
+                         {"url": "https://www.paypal.com/c/1", "title": "p", "snapshot": snap}], now=now, capture=True)
+        assert r["snapshots"] == []
+        r = g.save_tabs([{"url": CHATGPT, "title": "HNSW chat", "snapshot": snap}], close=True, now=now, capture=True)
+        assert r["snapshots"] == [CHATGPT] and CHATGPT in r["saved"]
+        got = g.get_snapshot(CHATGPT)["snapshot"]
+        assert got["untrusted"] and got["truncated"] and len(got["text"].encode()) <= privacy.MAX_SNAPSHOT_BYTES
+        assert "sk-ant" not in got["text"] and "alex@example.com" not in got["text"] and "​" not in got["text"]
+        assert "entry points" in got["text"]
+        # one snapshot per page: saving again replaces it
+        g.save_tabs([{"url": CHATGPT, "title": "HNSW chat", "snapshot": {"text": "second version about ef_search"}}],
+                    now=now + 5, capture=True)
+        assert "second version" in g.get_snapshot(CHATGPT)["snapshot"]["text"]
+        assert g.run("MATCH (n:Note {kind: 'snapshot'}) RETURN count(n) AS n")[0]["n"] == 1
+        # recall finds it by what it says, with an excerpt only; the popup context never shows it as a note
+        hits = g.recall("ef_search")["items"]
+        assert hits and hits[0]["snapshot"]["excerpt"].count("ef_search") and "text" not in hits[0]["snapshot"]
+        assert hits[0]["notes"] == []
+        ctx = g.open_loops(now=now + 9, history_days=0)["loops"]
+        assert all("agent_memory" not in x["context"] for x in ctx)
+        # trace_research_session seeds from the thread text and points to the full text
+        m = g.trace_research_session("ef_search")["matches"]
+        assert m and m[0]["page"]["url"] == CHATGPT and m[0]["saved_thread_text"]["chars"] > 0
+        # the user can delete it like any note
+        sid = hits[0]["snapshot"]["id"]
+        assert g.forget(note_id=sid)["removed_notes"] == 1 and g.get_snapshot(CHATGPT).get("error")
+
+
+def test_snapshot_sanitizer_keeps_opening_and_latest_part():
+    import privacy
+    body = "FIRST " + "x " * 20000 + " LAST"
+    out, cut = privacy.sanitize_snapshot(body, 8192)
+    assert cut and len(out.encode()) <= 8192 and out.startswith("FIRST") and out.endswith("LAST")
+    assert privacy.sanitize_snapshot("  ", 8192) == ("", False)
+
+
+def test_bridge_returns_json_error_instead_of_dropping_the_connection(writable, monkeypatch):
+    import http.client
+    import threading
+    from http.server import HTTPServer
+
+    import db
+    import server
+    monkeypatch.setattr(db.Graph, "save_tabs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    server._State.db = str(writable)
+    httpd = HTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        c.request("POST", "/tabs", body=b'{"tabs": []}', headers={"X-BrowserGraph": "1", "Content-Type": "application/json"})
+        r = c.getresponse()
+        assert r.status == 500 and b"boom" in r.read()
+    finally:
+        httpd.shutdown()
+
+
+def test_sessions_stay_separate_across_browser_profiles(tmp_path):
+    """Two Chrome profiles browsing at the exact same minute must produce separate sessions and trails."""
+    import db
+    now = 1_760_000_000
+    store = tmp_path / "profiles.rl"
+    with db.open_graph(store) as g:
+        g.upsert_pages([
+            {"url": "https://docs.work.io/a", "title": "Work A", "domain": "docs.work.io", "last_visit": now},
+            {"url": "https://docs.work.io/b", "title": "Work B", "domain": "docs.work.io", "last_visit": now + 10},
+            {"url": "https://shop.home.io/a", "title": "Home A", "domain": "shop.home.io", "last_visit": now + 5},
+            {"url": "https://shop.home.io/b", "title": "Home B", "domain": "shop.home.io", "last_visit": now + 15},
+            {"url": "https://shared.example.com/", "title": "Shared", "domain": "shared.example.com", "last_visit": now + 20},
+        ])
+        g.upsert_navigations([
+            {"src": "https://docs.work.io/a", "dst": "https://docs.work.io/b", "visit_id": "chrome:Profile 4:1",
+             "profile": "chrome:Profile 4", "timestamp": now + 10, "transition": "link"},
+            {"src": "https://docs.work.io/b", "dst": "https://shared.example.com/", "visit_id": "chrome:Profile 4:2",
+             "profile": "chrome:Profile 4", "timestamp": now + 20, "transition": "link"},
+            {"src": "https://shop.home.io/a", "dst": "https://shop.home.io/b", "visit_id": "chrome:Default:1",
+             "profile": "chrome:Default", "timestamp": now + 15, "transition": "link"},
+            {"src": "https://shared.example.com/", "dst": "https://shop.home.io/b", "visit_id": "chrome:Default:2",
+             "profile": "chrome:Default", "timestamp": now + 25, "transition": "link"},
+        ])
+        g.set_last_visit_id("chrome:Profile 4", 2, now + 30, label="Work")
+        g.set_last_visit_id("chrome:Default", 2, now + 30, label="Personal")
+
+        tl = g.timeline(start=db.iso(now - 60), end=db.iso(now + 120), limit=10)
+        assert tl["sessions_found"] == 2
+        assert set(tl["profiles"]) == {"Work", "Personal"}
+        by_prof = {s["profile"]: s for s in tl["sessions"]}
+        assert all("home.io" not in p["url"] for p in by_prof["Work"]["pages"])
+        assert all("work.io" not in p["url"] for p in by_prof["Personal"]["pages"])
+
+        only_work = g.timeline(start=db.iso(now - 60), end=db.iso(now + 120), profile="Work")
+        assert only_work["sessions_found"] == 1
+        assert only_work["sessions"][0]["profile"] == "Work"
+
+        # Multi-hop trail to Home B must NOT cross from Work (Profile 4) into Personal (Default) via Shared.
+        traced = g.trace_research_session("Home B", limit=1)
+        came_urls = {p["url"] for t in traced["matches"][0]["came_from"] for p in t["pages"]}
+        assert "https://docs.work.io/b" not in came_urls
+
+        # Viewer export also keeps the two profiles in distinct stories.
+        exp = g.export_graph()
+        assert exp["sessions_shown"] == 2
+        stories_by_prof = {n["profile"]: n["story"] for n in exp["nodes"]}
+        assert stories_by_prof["Work"] != stories_by_prof["Personal"]
+
+
+def test_saved_tabs_are_isolated_per_extension_profile(tmp_path):
+    """Saving/listing tabs in Chrome profile B must never show or mark gone tabs from profile A."""
+    import db
+    now = 1_760_000_000
+    store = tmp_path / "tabs_profiles.rl"
+    with db.open_graph(store) as g:
+        g.save_tabs([
+            {"url": "https://graphacademy.neo4j.com/courses/neo4j-certification/", "title": "Neo4j Cert", "lastAccessed": now},
+        ], close=False, now=now, profile="ext:work01")
+        # Saving in a second profile must not mark profile 1's open tab as 'gone'.
+        res_b = g.save_tabs([
+            {"url": "https://www.ebay.com/itm/999", "title": "Headphones - eBay", "lastAccessed": now + 10},
+        ], close=False, now=now + 10, profile="ext:pers02")
+        assert res_b["closed_by_hand"] == 0
+
+        loops_work = g.open_loops(profile="ext:work01", history_days=0, now=now + 60)
+        loops_pers = g.open_loops(profile="ext:pers02", history_days=0, now=now + 60)
+        loops_all = g.open_loops(history_days=0, now=now + 60)
+
+        assert [l["domain"] for l in loops_work["loops"]] == ["graphacademy.neo4j.com"]
+        assert [l["domain"] for l in loops_pers["loops"]] == ["ebay.com"]
+        assert len(loops_all["loops"]) == 2
+        assert loops_all["by_profile"] == {"ext:work01": 1, "ext:pers02": 1}
+
+
+def test_read_profile_labels_and_backfill(tmp_path):
+    """Local State labels are human-readable (never emails) and legacy edges backfill profile from visit_id."""
+    import json
+    import db
+    import sync
+
+    (tmp_path / "Local State").write_text(json.dumps({
+        "profile": {"info_cache": {
+            "Default": {"name": "Alex", "user_name": "alex@gmail.com"},
+            "Profile 4": {"name": "Alex", "user_name": "work@company.com"},
+            "Profile 7": {"name": "Estudio"},
+            "Profile 9": {"name": "secret@corp.com"},
+        }}
+    }))
+    labels = sync.read_profile_labels(tmp_path)
+    assert labels["Default"] == "Alex (Default)"
+    assert labels["Profile 4"] == "Alex (Profile 4)"
+    assert labels["Profile 7"] == "Estudio"
+    assert "Profile 9" not in labels  # email-looking names are never exposed
+
+    store = tmp_path / "legacy.rl"
+    with db.open_graph(store) as g:
+        g.upsert_pages([
+            {"url": "https://a.example/", "title": "A", "domain": "a.example", "last_visit": 1000},
+            {"url": "https://b.example/", "title": "B", "domain": "b.example", "last_visit": 1010},
+        ])
+        # Legacy edge inserted without explicit `profile` property
+        g.upsert_navigations([
+            {"src": "https://a.example/", "dst": "https://b.example/", "visit_id": "chrome:Profile 4:42",
+             "profile": "", "timestamp": 1010, "transition": "link"},
+        ])
+        assert g.backfill_profiles() == 1
+        assert g.backfill_profiles() == 0
+        row = g.run("MATCH ()-[e:NAVIGATED_TO {visit_id: 'chrome:Profile 4:42'}]->() RETURN e.profile AS p")[0]
+        assert row["p"] == "chrome:Profile 4"
+
+
+def test_extension_profile_matches_chrome_profile_via_graph(tmp_path):
+    """An extension profile (`ext:...`) automatically resolves to its Chrome account via shared pages in the graph,
+    while keeping extension queries strictly isolated and distinguishing history vs open/parked tabs."""
+    import db
+    now = 1_760_000_000
+    store = tmp_path / "ext_match.rl"
+    with db.open_graph(store) as g:
+        g.upsert_pages([
+            {"url": "https://studio.tripo3d.ai/a", "title": "Tripo A", "domain": "studio.tripo3d.ai", "last_visit": now},
+            {"url": "https://studio.tripo3d.ai/b", "title": "Tripo B", "domain": "studio.tripo3d.ai", "last_visit": now + 10},
+        ])
+        g.upsert_navigations([
+            {"src": "https://studio.tripo3d.ai/a", "dst": "https://studio.tripo3d.ai/b",
+             "visit_id": "chrome:Profile 14:1", "profile": "chrome:Profile 14", "timestamp": now + 10, "transition": "link"},
+        ])
+        g.set_last_visit_id("chrome:Profile 14", 1, now + 20, label="Oblea")
+        g.save_tabs([
+            {"url": "https://studio.tripo3d.ai/b", "title": "Tripo B", "lastAccessed": now + 30},
+        ], close=True, now=now + 30, profile="ext:aaa111")
+
+        # Graph infers ext:aaa111 -> chrome:Profile 14 (Oblea)
+        profs = {p["id"]: p for p in g.profiles()}
+        assert profs["chrome:Profile 14"]["label"] == "Oblea"
+        assert profs["chrome:Profile 14"]["parked_tabs"] == 1
+        assert profs["chrome:Profile 14"]["open_tabs"] == 0
+        assert "ext:aaa111" in profs["chrome:Profile 14"]["extension_profiles"]
+
+        # MCP lookup by human account name finds the parked tab and reports source + counts clearly.
+        by_name = g.open_loops(profile="Oblea", history_days=0, now=now + 60)
+        assert by_name["source"] == "extension_tabs"
+        assert by_name["open_tabs_count"] == 0
+        assert by_name["parked_tabs_count"] == 1
+        assert by_name["loops"][0]["profile"] == "Oblea"
+
+        # Another Chrome extension profile remains strictly isolated.
+        other_ext = g.open_loops(profile="ext:bbb222", history_days=0, now=now + 60)
+        assert other_ext["loops"] == []
+
+        # Timeline explicitly labels its source as browsing_history.
+        tl = g.timeline(start=db.iso(now - 60), end=db.iso(now + 120), profile="Oblea")
+        assert tl["source"] == "browsing_history"

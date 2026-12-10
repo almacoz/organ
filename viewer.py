@@ -2049,12 +2049,12 @@ _TEMPLATE = """<!doctype html>
       const items = (data.loops || []).filter(l => !q || `${l.title} ${l.url} ${l.domain}`.toLowerCase().includes(q));
       storyCountEl.textContent = `${items.length}`;
       if (!items.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("Nada guardado. Cierra tus pestañas con la extensión.", "Nothing saved yet. Close your tabs with the extension.")}</p>`; return; }
-      const order = ["course", "shopping", "application", "work", "reading", "video", "other"];
+      const order = ["course", "shopping", "application", "work", "reading", "video", "research", "other"];
       const groups = LANG === "es"
         ? { course: "Cursos", shopping: "Compras", application: "Formularios",
-            work: "Trabajo", reading: "Lectura", video: "Videos", other: "Otros" }
+            work: "Trabajo", reading: "Lectura", video: "Videos", research: "Investigación IA", other: "Otros" }
         : { course: "Courses", shopping: "Shopping", application: "Forms",
-            work: "Work", reading: "Reading", video: "Video", other: "Other" };
+            work: "Work", reading: "Reading", video: "Video", research: "AI research", other: "Other" };
       let html = "";
       let gi = 0;
       for (const k of order) {

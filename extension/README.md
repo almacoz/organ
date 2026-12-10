@@ -26,5 +26,14 @@ Save and close all your tabs into your local Organ graph, see what you left pend
 
 ## Permissions
 
-`tabs` (read URLs and titles of your tabs, close them), `alarms`, `notifications`, `storage`, and network access to
+`tabs` (read URLs and titles of your tabs, close them), `alarms`, `notifications`, `storage`, `tabGroups`, `scripting`, and network access to
 `http://127.0.0.1:47811` only. No other host, no analytics, no remote code.
+
+## Saving the text of AI threads (opt-in)
+
+Off by default. The popup's checkbox "Also save the text of AI threads" asks Chrome for *optional* access to
+Google AI Mode (`google.com/search*`), ChatGPT, Claude, Gemini and Perplexity. With it on, pressing **Save** or
+**Save & close all** copies the visible text of those threads (the `<main>` element only, never in the background),
+the bridge removes secrets / emails / home paths, keeps at most 8 KB, and stores it as a note about the page, so
+`recall`, `trace_research_session` and `get_page_snapshot` can answer even after the link expired. A thread whose
+text could not be saved stays open when you close everything. Turn the checkbox off to revoke the access.

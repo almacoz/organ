@@ -9,6 +9,10 @@
   <header>
     <img src="icons/32.png" alt="" width="20" height="20">
     <strong>Organ</strong>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button id="lang-en" type="button" data-lang="en">EN</button>
+      <button id="lang-es" type="button" data-lang="es">ES</button>
+    </div>
     <span id="status" class="status">…</span>
   </header>
 
@@ -29,6 +33,7 @@
       <button id="btn-reopen" type="button" hidden></button>
       <button id="btn-discard" type="button" data-t="discard" data-tip="discardTip"></button>
     </div>
+    <label class="opt" id="capture-opt"><input id="capture-chk" type="checkbox"> <span data-t="capture" data-tip="captureTip"></span></label>
     <p id="msg" class="msg" hidden></p>
   </section>
 
@@ -47,6 +52,7 @@
   <footer class="muted" data-t="footer"></footer>
   <script src="i18n.js"></script>
   <script src="api.js"></script>
+  <script src="capture.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

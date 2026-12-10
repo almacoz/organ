@@ -12,7 +12,7 @@ Everything is local: the temp copy lives in a TemporaryDirectory that is deleted
 from __future__ import annotations
 
 import hashlib
-import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -26,6 +26,7 @@ from typing import Callable, Iterator
 from urllib.parse import parse_qs, urlparse
 
 from privacy import is_blocked_url, load_policy, redact_url
+from urlkey import shorten_url
 
 from db import open_graph
 
@@ -47,19 +48,10 @@ _REDIRECT_MASK = 0xC0000000        # client | server redirect qualifiers
 _DOWNLOAD_COMPLETE = 1             # downloads.state
 
 VISIT_CHUNK = 20_000
-#: Relate's unique index on Page.url rejects huge values (e.g. 37 KB Google Image URLs).
-MAX_URL_BYTES = 2048
-
-
 def safe_url(url: str) -> str:
-    """Redact secret params and cap byte length so Relate's `page_url` index never rejects a URL."""
-    u = redact_url(url)
-    raw = u.encode("utf-8")
-    if len(raw) <= MAX_URL_BYTES:
-        return u
-    digest = hashlib.sha256(raw).hexdigest()[:12]
-    head = raw[: MAX_URL_BYTES - 20].decode("utf-8", errors="ignore")
-    return f"{head}#trunc={digest}"
+    """Redact secret params and cap the byte length (urlkey.shorten_url) so Relate's `page_url` index accepts it."""
+    return shorten_url(url)
+
 
 # --------------------------------------------------------------------------- #
 # Locating browser profiles
@@ -97,11 +89,44 @@ class Source:
     browser: str      # chrome | brave | ...
     profile: str      # Default, "Profile 1", ...
     history: Path     # path to the live History file
+    label: str = ""   # human profile name from Chromium Local State (never an email)
 
     @property
     def key(self) -> str:
         """Stable id used for the sync watermark and to namespace visit ids."""
         return f"{self.browser}:{self.profile}"
+
+
+def read_profile_labels(root: Path) -> dict[str, str]:
+    """Read human profile names (e.g. 'Work', 'Personal') from Chromium's `Local State` file.
+
+    Never returns email addresses (privacy); if two profiles share a display name, disambiguates
+    with the folder name (e.g. 'Alex (Profile 4)').
+    """
+    state = root / "Local State"
+    if not state.is_file():
+        return {}
+    try:
+        data = json.loads(state.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    cache = (data.get("profile") or {}).get("info_cache") or {}
+    if not isinstance(cache, dict):
+        return {}
+    raw: dict[str, str] = {}
+    for prof, info in cache.items():
+        if not isinstance(info, dict):
+            continue
+        name = str(info.get("name") or info.get("shortcut_name") or info.get("gaia_given_name") or "").strip()
+        if name and "@" not in name:
+            raw[prof] = name
+    counts: dict[str, int] = {}
+    for name in raw.values():
+        counts[name.lower()] = counts.get(name.lower(), 0) + 1
+    return {
+        prof: f"{name} ({prof})" if counts.get(name.lower(), 0) > 1 else name
+        for prof, name in raw.items()
+    }
 
 
 def discover_sources(browsers: list[str] | None = None, profile: str | None = None) -> list[Source]:
@@ -112,11 +137,12 @@ def discover_sources(browsers: list[str] | None = None, profile: str | None = No
             continue
         if not root.is_dir():
             continue
+        labels = read_profile_labels(root)
         profiles = [profile] if profile else ["Default", *sorted(p.name for p in root.glob("Profile *"))]
         for prof in profiles:
             hist = root / prof / "History"
             if hist.is_file():
-                found.append(Source(browser, prof, hist))
+                found.append(Source(browser, prof, hist, labels.get(prof, "")))
     return found
 
 
@@ -360,6 +386,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                     navs.append({
                         "src": from_url, "dst": url,
                         "visit_id": f"{src.key}:{r['visit_id']}",
+                        "profile": src.key,
                         "timestamp": chrome_to_unix(r["visit_time"]),
                         "transition": transition_name(r["transition"]),
                     })
@@ -407,7 +434,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
             if origin:
                 page_rows.setdefault(origin, {"url": origin, "title": "", "domain": domain_of(origin),
                                               "last_visit": started or 0})
-                dls.append({"page_url": origin, "uid": uid, "timestamp": started})
+                dls.append({"page_url": origin, "uid": uid, "profile": src.key, "timestamp": started})
         graph.upsert_pages(page_rows.values())   # no-op for pages already known; creates missing ones
         graph.upsert_files(files)
         graph.upsert_downloads(dls)
@@ -415,9 +442,10 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
         rep.new_files = graph.count_files() - files_before
 
         # Watermark commits in the same transaction as the data it describes.
-        graph.set_last_visit_id(src.key, rep.last_visit_id, int(time.time()))
+        graph.set_last_visit_id(src.key, rep.last_visit_id, int(time.time()), label=src.label)
 
-    log(f"  {src.key}: {rep.pages} pages and {rep.navigations} navigations read since visit "
+    tag = f"{src.key} [{src.label}]" if src.label else src.key
+    log(f"  {tag}: {rep.pages} pages and {rep.navigations} navigations read since visit "
         f"{watermark}, {rep.searches} searches, {rep.new_files} new files "
         f"({rep.files} downloads in profile) -> watermark {rep.last_visit_id}")
     return rep
@@ -452,6 +480,7 @@ def sync(
         log(f"Syncing {len(sources)} profile(s)...")
         for src in sources:
             reports.append(sync_source(src, graph, full=full, log=log))
+        graph.backfill_profiles()
         stats = graph.stats()
     log("Graph now holds: " + ", ".join(f"{v} {k}" for k, v in stats.items()))
     return reports

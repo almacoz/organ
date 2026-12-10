@@ -7,7 +7,8 @@ The extension (extension/) talks only to this process; nothing leaves the machin
 
 Endpoints (JSON):
     GET  /health                  -> {"ok": true, ...}
-    POST /tabs     {tabs, close}  -> save a snapshot of open tabs; close=true marks them 'parked'
+    POST /tabs     {tabs, close, capture} -> save a snapshot of open tabs; close=true marks them 'parked';
+                                  capture=true (user pressed Save) lets AI-thread tabs carry `snapshot.text`
     GET  /loops                   -> pending tabs + reminders, with graph context
     POST /nudges   {}             -> what to notify now (and mark it as notified)
     POST /resolve  {id, action, days} -> mark a loop done / snooze it
@@ -146,10 +147,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": why})
         path, _, query = self.path.partition("?")
         path = path.rstrip("/") or "/"
-        # The extension sends the browser UI language (?lang=es-CO); English otherwise.
-        lang = loops.lang_of(parse_qs(query).get("lang", [""])[0] or self.headers.get("Accept-Language", ""))
+        # The extension sends the browser UI language (?lang=es-CO) and its per-profile id (?profile=ext:...).
+        qs = parse_qs(query)
+        lang = loops.lang_of(qs.get("lang", [""])[0] or self.headers.get("Accept-Language", ""))
         try:
             body = self._body() if method == "POST" else {}
+            profile = (qs.get("profile", [""])[0] or self.headers.get("X-Organ-Profile", "")
+                       or (str(body.get("profile") or "") if isinstance(body, dict) else "")).strip()
             if (method, path) == ("GET", "/health"):
                 return self._send(200, {"ok": True})
             if (method, path) == ("POST", "/tabs"):
@@ -157,18 +161,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(tabs, list):
                     raise ValueError("tabs must be a list")
                 with open_graph(_State.db) as g:
-                    res = g.save_tabs(tabs, close=bool(body.get("close")))
-                _State.log(f"tabs: saved {res['saved_count']}" + (f", {res.get('parked_count', 0)} to close" if res["parked"] else ""))
+                    res = g.save_tabs(tabs, close=bool(body.get("close")), capture=body.get("capture") is True,
+                                      profile=profile)
+                _State.log(f"tabs: saved {res['saved_count']}" + (f", {res.get('parked_count', 0)} to close" if res["parked"] else "")
+                           + (f" [{profile}]" if profile else ""))
                 return self._send(200, res)
             if (method, path) == ("GET", "/loops"):
                 with open_graph(_State.db) as g:
-                    return self._send(200, g.open_loops(limit=60, lang=lang))
+                    return self._send(200, g.open_loops(limit=60, lang=lang, profile=profile))
             if (method, path) == ("GET", "/threads"):
                 with open_graph(_State.db) as g:
-                    return self._send(200, g.loop_threads(limit=60, lang=lang))
+                    return self._send(200, g.loop_threads(limit=60, lang=lang, profile=profile))
             if (method, path) == ("POST", "/nudges"):
                 with open_graph(_State.db) as g:
-                    return self._send(200, {"nudges": g.due_nudges(mark=body.get("mark", True) is not False, lang=lang)})
+                    return self._send(200, {"nudges": g.due_nudges(mark=body.get("mark", True) is not False,
+                                                                   lang=lang, profile=profile)})
             if (method, path) == ("POST", "/resolve"):
                 with open_graph(_State.db) as g:
                     res = g.resolve_loop(str(body.get("id", "")), str(body.get("action", "done")),
@@ -179,6 +186,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(503, {"error": str(exc)})
         except (ValueError, json.JSONDecodeError) as exc:
             return self._send(400, {"error": str(exc)})
+        except Exception as exc:        # never drop the connection: the extension would report "bridge off"
+            _State.log(f"{method} {path} failed: {exc!r}")
+            return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
 
 
 def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0) -> None:

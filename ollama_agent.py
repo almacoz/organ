@@ -116,6 +116,7 @@ TOOLS: list[dict[str, Any]] = [
                     "start": {"type": "string", "description": "Window start ('today', 'yesterday', '7d', ISO date)."},
                     "end": {"type": "string", "description": "Window end ('now' for up to right now, 'today' for midnight, or ISO date). For today's activity use start='today', end='now'."},
                     "limit": {"type": "integer", "default": 8},
+                    "profile": {"type": "string", "description": "Optional browser profile/account filter (omit to see all accounts separated)."},
                 },
             },
         },
@@ -145,9 +146,10 @@ TOOLS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "enum": ["course", "shopping", "application", "work", "reading", "video"],
+                    "kind": {"type": "string", "enum": ["course", "shopping", "application", "work", "reading", "video", "research"],
                              "description": "Optional filter. Certifications and courses = 'course'. Omit to see everything."},
                     "limit": {"type": "integer", "default": 15},
+                    "profile": {"type": "string", "description": "Optional browser profile/account filter."},
                 },
             },
         },
@@ -169,7 +171,8 @@ TOOLS: list[dict[str, Any]] = [
             "description": "Topics the user worked on and then left for a day or more, with where the last session "
                            "stopped. Use for 'what could I pick up?', 'what was I in the middle of?', 'continue'. "
                            "Then offer the topics by name and, once they choose, call find_searches or trace_research_session.",
-            "parameters": {"type": "object", "properties": {"days": {"type": "integer", "default": 45}}},
+            "parameters": {"type": "object", "properties": {"days": {"type": "integer", "default": 45},
+                                                             "profile": {"type": "string", "description": "Optional browser profile/account filter."}}},
         },
     },
     {
@@ -336,16 +339,19 @@ def execute_tool(
                     s_val, e_val = args.get("start"), args.get("end")
                     if isinstance(s_val, str) and isinstance(e_val, str) and s_val.strip().lower() == "today" and e_val.strip().lower() == "today":
                         e_val = "now"
-                    result = g.timeline(start=s_val, end=e_val, limit=_clamp(args.get("limit"), 1, 20, 8))
+                    result = g.timeline(start=s_val, end=e_val, limit=_clamp(args.get("limit"), 1, 20, 8),
+                                        profile=str(args.get("profile") or ""))
                 elif name == "find_connection":
                     result = g.find_connection(str(args.get("a", "")), str(args.get("b", "")))
                 elif name == "list_open_loops":
                     result = g.open_loops(kind=str(args.get("kind") or ""), limit=_clamp(args.get("limit"), 1, 30, 15),
-                                          lang=lang)
+                                          lang=lang, profile=str(args.get("profile") or ""))
                 elif name == "group_open_loops":
-                    result = g.loop_threads(max_hops=_clamp(args.get("max_hops"), 1, 6, 4), lang=lang)
+                    result = g.loop_threads(max_hops=_clamp(args.get("max_hops"), 1, 6, 4), lang=lang,
+                                            profile=str(args.get("profile") or ""))
                 elif name == "suggest_resume":
-                    result = g.resume_candidates(days=_clamp(args.get("days"), 2, 120, 45), lang=lang)
+                    result = g.resume_candidates(days=_clamp(args.get("days"), 2, 120, 45), lang=lang,
+                                                 profile=str(args.get("profile") or ""))
                 elif name == "get_top_connected_domains":
                     result = g.top_connected_domains(limit=_clamp(args.get("limit"), 1, 30, 10))
                 elif name == "recall":

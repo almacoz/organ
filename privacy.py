@@ -251,3 +251,36 @@ def sanitize_for_agent(obj: Any, policy: dict[str, Any] | None = None) -> Any:
             return masked
         return {k: sanitize_for_agent(v, pol) for k, v in obj.items()}
     return obj
+
+
+#: Hard cap for the text of an AI thread saved by the extension (opt-in, only when the user presses Save).
+MAX_SNAPSHOT_BYTES = 8192
+_SNAPSHOT_HEAD_BYTES = 2048
+
+
+def _cut_bytes(text: str, n: int, *, tail: bool = False) -> str:
+    raw = text.encode("utf-8")
+    return (raw[-n:].decode("utf-8", errors="ignore") if tail else raw[:n].decode("utf-8", errors="ignore"))
+
+
+def sanitize_snapshot(text: str, max_bytes: int = MAX_SNAPSHOT_BYTES,
+                      policy: dict[str, Any] | None = None) -> tuple[str, bool]:
+    """Clean the visible text of a page before it is stored: hidden characters, secrets, emails and
+    home paths go first, then it is cut to `max_bytes` (the opening + the latest part of a long thread).
+    Returns (text, was_truncated). Best effort: regexes cannot find every kind of personal data."""
+    pol = policy if policy is not None else load_policy()
+    out = _INVISIBLE_RE.sub("", text or "")
+    out = _SECRET_VALUE_RE.sub(REDACTED_SECRET, out)
+    if pol.get("redact_emails", True):
+        out = _EMAIL_RE.sub(REDACTED_EMAIL, out)
+    if pol.get("mask_home_path", True):
+        home = str(Path.home())
+        if home and home != "/" and home in out:
+            out = out.replace(home, "~")
+    out = re.sub(r"[ \t]+", " ", out)
+    out = re.sub(r"\n\s*\n+", "\n\n", out).strip()
+    if len(out.encode("utf-8")) <= max_bytes:
+        return out, False
+    head = _cut_bytes(out, _SNAPSHOT_HEAD_BYTES).rstrip()
+    tail = _cut_bytes(out, max_bytes - _SNAPSHOT_HEAD_BYTES - 8, tail=True).lstrip()
+    return f"{head}\n[...]\n{tail}", True
