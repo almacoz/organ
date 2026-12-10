@@ -190,10 +190,26 @@ def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list
             if t.get("via") and t["via"].get("key"):
                 keys.append(t["via"]["key"])
     elif tool == "suggest_resume":
-        lines.append(result.get("ask", ""))
-        for c in result.get("candidates", [])[:3]:
-            lines.append("↩️ " + c["summary"])
-            keys.extend(p["url"] for p in c.get("last_pages", []))
+        cands = result.get("candidates", [])[:3]
+        if lang == "es" and cands:
+            names = [f"«{c.get('topic', '')}»" for c in cands if c.get("topic")]
+            if len(names) == 1:
+                lines.append(f"¿Quieres retomar {names[0]}?")
+            elif len(names) >= 2:
+                lines.append(f"¿Quieres retomar {', '.join(names[:-1])} o {names[-1]}?")
+            for c in cands:
+                d = int(c.get("days_worked", 1))
+                ago = int(c.get("days_ago", 1))
+                last_t = c.get("left_off_at", "")
+                d_txt = f"{d} día" if d == 1 else f"{d} días"
+                ago_txt = f"hace {ago} día" if ago == 1 else f"hace {ago} días"
+                lines.append(f"↩️ «{c.get('topic', '')}»: {d_txt} ({ago_txt}). Te quedaste en «{last_t}».")
+                keys.extend(p["url"] for p in c.get("last_pages", []))
+        else:
+            lines.append(result.get("ask", ""))
+            for c in cands:
+                lines.append("↩️ " + c["summary"])
+                keys.extend(p["url"] for p in c.get("last_pages", []))
     elif tool == "remind_me":
         sv = result.get("saved", {})
         if sv:
