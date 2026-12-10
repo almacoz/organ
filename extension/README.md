@@ -8,7 +8,7 @@ Save and close all your tabs into your local Organ graph, see what you left pend
 
 1. Start the local bridge from the repo root and leave it running:
    ```bash
-   python cli.py serve --sync-every 15m
+   python cli.py serve --sync-every 3m
    ```
 2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`), turn on **Developer mode**, click
    **Load unpacked** and choose this `extension/` folder.

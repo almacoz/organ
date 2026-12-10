@@ -45,7 +45,7 @@ else
   echo "▸ Reading your browser history (local copy, nothing is uploaded)…"
   "$VPY" cli.py sync
   DB=()
-  SERVE=(serve --sync-every 15m)
+  SERVE=(serve --sync-every 3m)
 fi
 
 EXT="$ROOT/extension"

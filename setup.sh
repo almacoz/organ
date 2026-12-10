@@ -104,7 +104,7 @@ if [ "$(uname)" = Darwin ] && ask "Start the bridge automatically at login (need
   <key>Label</key><string>dev.organ.bridge</string>
   <key>ProgramArguments</key><array>
     <string>$VPY</string><string>$ROOT/cli.py</string>$([ "$SYNCED" = 1 ] || printf '<string>--db</string><string>%s</string>' "$ROOT/demo/demo.rl")
-    <string>serve</string>$([ "$SYNCED" = 1 ] && printf '<string>--sync-every</string><string>15m</string>')
+    <string>serve</string>$([ "$SYNCED" = 1 ] && printf '<string>--sync-every</string><string>3m</string>')
   </array>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>$HOME/.browsergraph/bridge.log</string>
@@ -114,7 +114,7 @@ EOF
   launchctl load "$PLIST"
   ok "bridge running on 127.0.0.1:47811 (log: ~/.browsergraph/bridge.log; remove: launchctl unload $PLIST)"
 else
-  warn "start it when you use the extension:  ./organ serve --sync-every 15m"
+  warn "start it when you use the extension:  ./organ serve --sync-every 3m"
 fi
 
 echo

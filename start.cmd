@@ -36,7 +36,7 @@ echo.
 echo   Organ is running on your history. Leave this window open.
 echo   Extension, once: chrome://extensions - Developer mode - Load unpacked - %~dp0extension
 echo.
-"%VPY%" cli.py serve --sync-every 15m
+"%VPY%" cli.py serve --sync-every 3m
 
 :end
 pause

@@ -18,7 +18,7 @@ pip install -r requirements.txt
 python cli.py demo                                       # demo graph + viewer with the agent replay
 python cli.py sync                                       # your real history (every Chromium profile found)
 python cli.py install-mcp --client claude                # or cursor / codex
-python cli.py serve --sync-every 15m                     # bridge for the extension; keep it running
+python cli.py serve --sync-every 3m                     # bridge for the extension; keep it running
 ```
 `relate-db` ships wheels for Linux x86-64/arm64, macOS and Windows x86-64.
 
@@ -213,7 +213,7 @@ Every command works on the demo too: `./organ --db demo/demo.rl threads`.
 | `note TARGET [--text …] [--tag …] [--project …]` / `recall [words] [--tag] [--project]` | Write to / read from the agent memory layer by hand. |
 | `view [--query TOPIC] [--out FILE] [--max-stories 60] [--agent-trace FILE] [--no-open]` | Export the zero-CDN interactive viewer (one story per browsing session). `--agent-trace` adds a replay of a recorded agent session. |
 | `demo [--no-open]` | Rebuild `demo/demo_History`, `demo/demo.rl` and `demo/index.html` (viewer + scripted agent replay). See [`demo/README.md`](../demo/README.md). |
-| `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
+| `serve [--port 47811] [--sync-every 3m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
 | `threads [--hops 4] [--json]` | Pending tabs grouped into threads by short graph paths that avoid hubs, with the chain that links each thread. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
 | `mcp [--read-only] [--trace FILE]` | Start the MCP server on stdio. `--read-only` hides the two memory-writing tools; `--trace` appends every tool call and result to a local JSONL file for `view --agent-trace`. |
