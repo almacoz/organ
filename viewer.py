@@ -768,95 +768,151 @@ _TEMPLATE = """<!doctype html>
   .chat-turn {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 8px;
     cursor: pointer;
-    border-radius: 12px;
-    padding: 4px;
+    border-radius: 14px;
+    padding: 6px;
     transition: background 0.15s;
   }
   .chat-turn.active {
-    background: rgba(139, 92, 246, 0.06);
+    background: rgba(99, 130, 255, 0.07);
+  }
+  .msg-user-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+    animation: msgIn 0.24s ease-out both;
+  }
+  .msg-sender {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    padding: 0 4px;
   }
   .msg-user {
-    align-self: flex-end;
-    max-width: 88%;
-    background: linear-gradient(135deg, #4262ff 0%, #5b6cff 100%);
+    max-width: 90%;
+    background: #3b5bfd;
     color: #ffffff;
-    padding: 8px 12px;
-    border-radius: 14px 14px 4px 14px;
-    font-size: 12.5px;
+    padding: 9px 13px;
+    border-radius: 15px 15px 4px 15px;
+    font-size: 13px;
     font-weight: 500;
-    line-height: 1.38;
-    box-shadow: 0 2px 8px rgba(66, 98, 255, 0.25);
-    animation: msgIn 0.24s ease-out both;
+    line-height: 1.4;
+    box-shadow: 0 2px 8px rgba(59, 91, 253, 0.22);
   }
   .msg-bot {
     align-self: flex-start;
-    max-width: 96%;
+    width: 100%;
     background: var(--surface-solid);
-    border: 1px solid var(--border);
-    padding: 9px 11px;
-    border-radius: 4px 14px 14px 14px;
+    border: 1px solid var(--border-strong);
+    padding: 11px 13px;
+    border-radius: 4px 15px 15px 15px;
     box-shadow: var(--shadow-sm);
     animation: msgIn 0.26s ease-out both;
   }
+  [data-theme="dark"] .msg-bot {
+    background: #1e2332;
+    border-color: rgba(255, 255, 255, 0.13);
+  }
   .chat-turn.active .msg-bot {
-    border-color: rgba(139, 92, 246, 0.55);
+    border-color: var(--accent);
   }
   .msg-bot-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
   }
   .msg-bot-name {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 700;
     color: var(--text);
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
   }
   .msg-bot-dot {
     width: 7px;
     height: 7px;
     border-radius: 999px;
-    background: #8b5cf6;
+    background: var(--accent);
   }
-  .msg-tool {
-    font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: #8b5cf6;
-    background: rgba(139, 92, 246, 0.1);
-    border-radius: 6px;
-    padding: 3px 7px;
-    margin-bottom: 6px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .msg-lines {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: 12px;
+  .msg-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    line-height: 1.48;
     color: var(--text);
+  }
+  .msg-lead {
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+  }
+  .msg-item {
+    margin: 0;
+    padding: 6px 9px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12px;
     line-height: 1.45;
   }
-  .msg-lines li {
-    margin: 3px 0;
-    white-space: pre-wrap;
+  [data-theme="dark"] .msg-item {
+    background: rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+  }
+  .msg-item.note {
+    background: var(--accent-soft);
+    border-left: 3px solid var(--accent);
+  }
+  .msg-item-tag {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--accent);
+    margin-right: 5px;
+  }
+  details.msg-tech {
+    margin-top: 7px;
+    border-top: 1px solid var(--border);
+    padding-top: 5px;
+  }
+  details.msg-tech > summary {
+    list-style: none;
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    user-select: none;
+  }
+  details.msg-tech > summary::-webkit-details-marker { display: none; }
+  details.msg-tech > summary:hover { color: var(--text); }
+  .msg-tool {
+    margin-top: 5px;
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--text);
+    background: var(--surface-2);
+    border-radius: 7px;
+    padding: 5px 8px;
     word-break: break-word;
   }
-  .msg-lines li:not(:first-child) { color: var(--muted); font-size: 11.5px; }
   .msg-thinking {
     align-self: flex-start;
-    background: var(--surface-2);
-    border: 1px dashed rgba(139, 92, 246, 0.45);
+    background: var(--surface-solid);
+    border: 1px dashed var(--accent);
     border-radius: 4px 14px 14px 14px;
-    padding: 8px 11px;
+    padding: 8px 12px;
     font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--accent);
+    color: var(--text);
     animation: msgIn 0.2s ease-out both;
   }
   .msg-thinking:empty { display: none; }
@@ -2340,6 +2396,48 @@ _TEMPLATE = """<!doctype html>
     if (feed) feed.querySelectorAll(".chat-turn").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === i));
   }
 
+  function simplifyTrail(line) {
+    // Turn raw "← 🔍 'q' → q - Google Search → «Page» → Next → Final" into a short, readable path.
+    const clean = tidyUrls(line).trim();
+    if (!clean.includes("→")) return clip(clean, 120);
+    const parts = clean
+      .replace(/^[←→]\\s*/, "")
+      .split("→")
+      .map(s => s.replace(/^[«»"']|[«»"']$/g, "").trim())
+      .filter(s => s && !/- Google Search$/i.test(s) && !/^Google results$/i.test(s))
+      .map(s => clip(s.replace(/\\s*[-–|·]\\s*(Stack Overflow|Wikipedia|BBC Learning English|EnglishClub|Devpost|Relate docs).*$/i, ""), 34));
+    const unique = [];
+    for (const p of parts) {
+      if (!unique.length || unique[unique.length - 1].toLowerCase() !== p.toLowerCase()) unique.push(p);
+    }
+    const picked = unique.length <= 3 ? unique : [unique[0], "…", unique[unique.length - 1]];
+    return picked.join(" → ");
+  }
+
+  function formatBotBody(lines) {
+    const out = [];
+    for (const raw of (lines || []).slice(0, 4)) {
+      const s = tidyUrls(raw).trim();
+      if (!s) continue;
+      if (s.startsWith("🧠")) {
+        out.push(`<p class="msg-item note"><span class="msg-item-tag">${L("Nota", "Note")}</span>${esc(clip(s.replace(/^🧠\\s*/, ""), 115))}</p>`);
+      } else if (s.startsWith("←")) {
+        out.push(`<p class="msg-item"><span class="msg-item-tag">${L("Antes", "Before")}</span>${esc(simplifyTrail(s))}</p>`);
+      } else if (s.startsWith("→")) {
+        out.push(`<p class="msg-item"><span class="msg-item-tag">${L("Después", "Next")}</span>${esc(simplifyTrail(s))}</p>`);
+      } else if (s.startsWith("⬇") || s.startsWith("📄")) {
+        out.push(`<p class="msg-item"><span class="msg-item-tag">${L("Archivo", "File")}</span>${esc(clip(s.replace(/^[⬇📄]\\s*/, ""), 95))}</p>`);
+      } else if (s.startsWith("🔍")) {
+        out.push(`<p class="msg-item"><span class="msg-item-tag">${L("Recorrido", "Trail")}</span>${esc(simplifyTrail(s.replace(/^🔍\\s*/, "")))}</p>`);
+      } else if (!out.length) {
+        out.push(`<p class="msg-lead">${esc(clip(s.replace(/^[🔎📌⏰↩️🧵]\\s*/, ""), 125))}</p>`);
+      } else {
+        out.push(`<p class="msg-item">${esc(simplifyTrail(s))}</p>`);
+      }
+    }
+    return out.join("");
+  }
+
   function ensureTurnDom(i, { withAnswer = true } = {}) {
     const feed = document.getElementById("chat-feed");
     if (!feed || !trace || !trace.steps[i]) return null;
@@ -2350,8 +2448,13 @@ _TEMPLATE = """<!doctype html>
       turn.className = "chat-turn";
       turn.dataset.i = String(i);
       const qText = st.question ? ((LANG === "es" && st.question_es) || st.question) : (st.at || st.tool);
-      turn.innerHTML = `<div class="msg-user">${esc(qText)}</div>`;
-      turn.addEventListener("click", () => {
+      turn.innerHTML = `
+        <div class="msg-user-wrap">
+          <span class="msg-sender">${L("Yo", "You")}</span>
+          <div class="msg-user">${esc(qText)}</div>
+        </div>`;
+      turn.addEventListener("click", ev => {
+        if (ev.target.closest("details.msg-tech")) return;
         stopAgentPlay();
         agentStep = i;
         setChatProgress(i);
@@ -2360,16 +2463,19 @@ _TEMPLATE = """<!doctype html>
       feed.appendChild(turn);
     }
     if (withAnswer && !turn.querySelector(".msg-bot")) {
-      const lines = ((LANG === "es" && st.lines_es) || st.lines || []).slice(0, 5);
+      const lines = (LANG === "es" && st.lines_es) || st.lines || [];
       const bot = document.createElement("div");
       bot.className = "msg-bot";
       bot.innerHTML = `
         <div class="msg-bot-head">
           <span class="msg-bot-name"><i class="msg-bot-dot"></i>Organ</span>
-          <span class="agent-num">#${i + 1}</span>
+          <span class="agent-num">${i + 1}/${trace.steps.length}</span>
         </div>
-        <div class="msg-tool" title="${esc(st.call)}">⚡ ${esc(tidyUrls(st.call))}</div>
-        <ul class="msg-lines">${lines.map(l => `<li>${esc(tidyUrls(l))}</li>`).join("")}</ul>`;
+        <div class="msg-body">${formatBotBody(lines)}</div>
+        <details class="msg-tech">
+          <summary>${L("Ver consulta técnica", "Technical query")}</summary>
+          <div class="msg-tool" title="${esc(st.call)}">${esc(tidyUrls(st.call))}</div>
+        </details>`;
       turn.appendChild(bot);
       renderedSteps.add(i);
     }
