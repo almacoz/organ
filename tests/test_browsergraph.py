@@ -1118,3 +1118,21 @@ def test_purge_blocked_removes_pages_tabs_and_notes_of_blocked_domains(writable)
     assert "mail.google.com" in res["domains"] and "localhost:3000" in res["domains"] and res["tabs"] >= 1
     assert "mail.google.com" not in left and "localhost:3000" not in left and "example.com" in left
     assert all("mail.google.com" not in u for u in tabs)
+
+
+def test_forget_site_previews_then_deletes_only_with_the_code(writable):
+    with open_graph(writable) as g:
+        g.save_tabs([{"url": "https://mail.google.com/mail/u/0/#inbox", "title": "Inbox"},
+                     {"url": "https://example.com/a", "title": "A"}])
+        g.upsert_pages([{"url": "https://mail.google.com/mail/u/0/", "title": "Inbox", "domain": "mail.google.com",
+                         "last_visit": 5}])
+        assert "error" in g.forget_site("com") and "error" in g.forget_site("com.co")
+        pre = g.forget_site("https://www.mail.google.com/x")
+        assert pre["site"] == "mail.google.com" and pre["would_delete"]["saved_tabs"] == 1 and pre["confirm"]
+        assert "deleted" not in g.forget_site("mail.google.com", confirm="nope")          # wrong code: preview again
+        assert g.run("MATCH (p:Page {domain:'mail.google.com'}) RETURN count(p) AS n")[0]["n"] > 0
+        done = g.forget_site("mail.google.com", confirm=pre["confirm"])
+        assert done["deleted"]["pages"] >= 1
+        assert g.run("MATCH (p:Page {domain:'mail.google.com'}) RETURN count(p) AS n")[0]["n"] == 0
+        assert g.run("MATCH (p:Page {domain:'example.com'}) RETURN count(p) AS n")[0]["n"] == 1
+        assert g.forget_site("mail.google.com").get("nothing_stored")

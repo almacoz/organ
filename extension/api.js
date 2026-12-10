@@ -77,7 +77,10 @@ async function bgSnapshot(close, includePinned, capture) {
     const closing = toClose.filter(t => t.id !== hub.id);
     const ids = closing.map(t => t.id);
     // Remember the batch so "Reopen the N I closed" can undo it (exact URLs, original order).
-    await chrome.storage.local.set({ lastClosed: { at: Date.now(), urls: closing.map(t => t.url) } });
+    // Pinned state and last use are kept, so "Reopen" can bring back what you were using (pinned stay pinned)
+    // and leave the tabs you had not touched in days for a separate, optional click.
+    await chrome.storage.local.set({ lastClosed: { at: Date.now(), urls: closing.map(t => t.url),
+      items: closing.map(t => ({ url: t.url, pinned: !!t.pinned, last: t.lastAccessed || 0 })) } });
     if (ids.length) await chrome.tabs.remove(ids);
     res.closed = ids.length;
     res.kept = tabs.length - ids.length;
@@ -132,12 +135,37 @@ async function bgOpenLazy(urls, groupTitle) {
   return { reopened: ids.length, unloaded };
 }
 
-// Undo the last "Save & close all": the same tabs, back in the strip, but not loaded.
-async function bgReopenLast() {
+// "Recent" = pinned, or used in the 24 h before closing. The rest had sat untouched for days.
+const RECENT_MS = 24 * 3600e3;
+
+function splitLastClosed(lastClosed) {
+  const at = (lastClosed && lastClosed.at) || 0;
+  const items = (lastClosed && lastClosed.items)
+    // saved before v0.3.1: no pinned / last-use info, so nothing can be called "recent"
+    || ((lastClosed && lastClosed.urls) || []).map(url => ({ url, pinned: false, last: 1 }));
+  const recent = items.filter(i => i.pinned || !i.last || at - i.last < RECENT_MS);
+  const older = items.filter(i => !recent.includes(i));
+  return { at, recent, older };
+}
+
+async function bgReopenLast(part) {
   const { lastClosed } = await chrome.storage.local.get("lastClosed");
-  const urls = (lastClosed && lastClosed.urls) || [];
-  const res = await bgOpenLazy(urls, `Organ · ${urls.length}`);
-  await chrome.storage.local.remove("lastClosed");
+  const { at, recent, older } = splitLastClosed(lastClosed);
+  const take = part === "older" ? older : recent;
+  const keep = part === "older" ? recent : older;
+  // Pinned tabs come back pinned (pinned tabs cannot join a group), unloaded like the rest.
+  let pinned = 0;
+  for (const i of take.filter(i => i.pinned)) {
+    const t = await chrome.tabs.create({ url: i.url, pinned: true, active: false });
+    await unloadWhenCommitted(t.id);
+    pinned++;
+  }
+  const loose = take.filter(i => !i.pinned).map(i => i.url);
+  const res = await bgOpenLazy(loose, `Organ · ${part === "older" ? "older" : "recent"} · ${loose.length}`);
+  res.reopened += pinned;
+  res.pinned = pinned;
+  if (keep.length) await chrome.storage.local.set({ lastClosed: { at, items: keep, urls: keep.map(i => i.url) } });
+  else await chrome.storage.local.remove("lastClosed");
   return res;
 }
 

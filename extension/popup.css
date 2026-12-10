@@ -57,3 +57,4 @@ footer { padding: 8px 14px 12px; font-size: 11px; border-top: 1px solid var(--bo
 #pin-opt{display:block;margin:6px 0}#pin-opt[hidden]{display:none}
 
 .opt { display: block; margin: 8px 0 0; font-size: 12px; color: #4b5563; cursor: pointer; }
+button.subtle { color: var(--muted, #888); font-size: 12px; }

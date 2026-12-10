@@ -1972,26 +1972,86 @@ class Graph:
 
 
     # -- open loops (tabs) and reminders --------------------------------- #
+    # -- forgetting a whole site (user request; never edits history, only removes it) ---------------- #
+    _SITE_MATCH = "(p.domain = $d OR p.domain ENDS WITH $dot)"
+    _TWO_PART_SUFFIXES = frozenset("com.co gov.co edu.co org.co net.co co.uk org.uk ac.uk com.br com.mx com.ar "
+                                   "com.au co.jp com.pe com.ec com.es".split())
+
+    @classmethod
+    def _site_key(cls, domain: str) -> str | None:
+        """'https://www.Mail.google.com/x' -> 'mail.google.com'. None for a bare TLD / public suffix."""
+        import ipaddress
+        d = (domain or "").strip().lower()
+        if "://" in d:
+            d = (__import__("urllib.parse").parse.urlsplit(d).hostname or "")
+        d = d.split("/")[0].strip(".")
+        if d.count(":") == 1:
+            d = d.split(":")[0]
+        d = d[4:] if d.startswith("www.") else d
+        if d == "localhost":
+            return d
+        try:
+            ipaddress.ip_address(d)
+            return d
+        except ValueError:
+            pass
+        if "." not in d or d in cls._TWO_PART_SUFFIXES or not re.fullmatch(r"[a-z0-9.-]+", d):
+            return None
+        return d
+
+    def _site_counts(self, d: str) -> dict:
+        p = {"d": d, "dot": "." + d}
+        w = self._SITE_MATCH
+        pages = int(self.run(f"MATCH (p:Page) WHERE {w} RETURN count(p) AS n", p)[0]["n"])
+        tabs = int(self.run(f"MATCH (t:Tab)-[:SHOWS]->(p:Page) WHERE {w} RETURN count(t) AS n", p)[0]["n"])
+        notes = int(self.run(f"MATCH (n)-[:ABOUT]->(p:Page) WHERE {w} RETURN count(n) AS n", p)[0]["n"])
+        return {"pages": pages, "saved_tabs": tabs, "notes_and_reminders": notes}
+
+    def _forget_site(self, d: str) -> dict:
+        counts = self._site_counts(d)
+        p = {"d": d, "dot": "." + d}
+        w = self._SITE_MATCH
+        with self.transaction():
+            self.run(f"MATCH (t:Tab)-[:SHOWS]->(p:Page) WHERE {w} DETACH DELETE t", p)
+            self.run(f"MATCH (n)-[:ABOUT]->(p:Page) WHERE {w} DETACH DELETE n", p)
+            self.run(f"MATCH (p:Page) WHERE {w} DETACH DELETE p", p)
+        return counts
+
+    def forget_site(self, domain: str, confirm: str = "") -> dict:
+        """Remove everything stored about one site (and its subdomains): pages with their visits, saved tabs,
+        notes, reminders and saved AI-thread text. Two steps: without `confirm` it only returns a preview and a
+        code; the deletion happens only when called again with that code (and nothing changed meanwhile).
+        Downloaded files and searches stay. It cannot add or change history, only remove it."""
+        d = self._site_key(domain)
+        if not d:
+            return {"error": f"'{domain}' is not a single site. Give a domain like mail.google.com or localhost."}
+        counts = self._site_counts(d)
+        if not counts["pages"] and not counts["saved_tabs"]:
+            return {"site": d, "nothing_stored": True}
+        code = hashlib.sha1(f"{d}|{counts['pages']}|{counts['saved_tabs']}|{counts['notes_and_reminders']}".encode()).hexdigest()[:8]
+        if confirm != code:
+            sample = self.run(f"MATCH (p:Page) WHERE {self._SITE_MATCH} RETURN p.title AS title, p.url AS url "
+                              "ORDER BY p.last_visit DESC LIMIT 5", {"d": d, "dot": "." + d})
+            out = {"site": d, "would_delete": counts, "examples": [_clip(r["title"]) or r["url"] for r in sample],
+                   "confirm": code,
+                   "next": "Show this to the user. Only if they say yes, call forget_site again with this confirm code."}
+            if confirm:
+                out["note"] = "That code is not valid (wrong, or the data changed since the preview): this is a new preview."
+            return out
+        return {"site": d, "deleted": self._forget_site(d)}
+
     def purge_blocked(self, policy: dict | None = None) -> dict:
-        """Apply the privacy blocklist retroactively: delete pages (with their visits), saved tabs and agent notes
-        for every domain that is blocked now (localhost / LAN by default, plus `cli.py privacy block ...`).
-        Downloaded files stay; they just lose the link to a page that no longer exists."""
+        """Apply the privacy blocklist retroactively: forget every stored site that is blocked now."""
         from privacy import is_blocked_url, load_policy
         pol = policy if policy is not None else load_policy()
         domains = [r["d"] for r in self.run("MATCH (p:Page) RETURN DISTINCT p.domain AS d") if r["d"]]
         blocked = [d for d in domains if is_blocked_url(f"http://{d}/", pol)]
         out = {"domains": blocked, "pages": 0, "tabs": 0, "notes": 0}
-        if not blocked:
-            return out
-        with self.transaction():
-            for d in blocked:
-                p = {"d": d}
-                out["tabs"] += int(self.run("MATCH (t:Tab)-[:SHOWS]->(:Page {domain: $d}) RETURN count(t) AS n", p)[0]["n"])
-                self.run("MATCH (t:Tab)-[:SHOWS]->(:Page {domain: $d}) DETACH DELETE t", p)
-                out["notes"] += int(self.run("MATCH (n:Note)-[:ABOUT]->(:Page {domain: $d}) RETURN count(n) AS n", p)[0]["n"])
-                self.run("MATCH (n:Note)-[:ABOUT]->(:Page {domain: $d}) DETACH DELETE n", p)
-                out["pages"] += int(self.run("MATCH (x:Page {domain: $d}) RETURN count(x) AS n", p)[0]["n"])
-                self.run("MATCH (x:Page {domain: $d}) DETACH DELETE x", p)
+        for d in blocked:
+            c = self._forget_site(d)
+            out["pages"] += c["pages"]
+            out["tabs"] += c["saved_tabs"]
+            out["notes"] += c["notes_and_reminders"]
         return out
 
     def save_tabs(self, tabs: Sequence[dict], close: bool = False, now: float | None = None,

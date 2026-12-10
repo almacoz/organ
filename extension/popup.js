@@ -208,16 +208,24 @@ showCapture();
 
 async function showReopen() {
   const { lastClosed } = await chrome.storage.local.get("lastClosed");
-  const n = (lastClosed && lastClosed.urls || []).length;
   const fresh = lastClosed && Date.now() - lastClosed.at < 7 * 86400e3;
-  $("btn-reopen").hidden = !(n && fresh);
-  $("btn-reopen").textContent = T.reopen(n);
+  const { recent, older } = splitLastClosed(fresh ? lastClosed : null);
+  $("btn-reopen").hidden = !recent.length;
+  $("btn-reopen").textContent = T.reopen(recent.length);
+  $("btn-reopen").title = T.reopenTip;
+  $("btn-reopen-old").hidden = !older.length;
+  $("btn-reopen-old").textContent = T.reopenOld(older.length);
 }
-$("btn-reopen").addEventListener("click", async () => {
-  const r = await ask("reopen");
-  if (r && r.ok) say(T.reopened(r.result.reopened));
-  showReopen();
-});
+for (const [id, part] of [["btn-reopen", "recent"], ["btn-reopen-old", "older"]]) {
+  $(id).addEventListener("click", async () => {
+    $(id).disabled = true;
+    const r = await ask("reopen", { part });
+    $(id).disabled = false;
+    if (r && r.ok) say(T.reopened(r.result.reopened));
+    else say(r ? r.error : T.error, true);
+    showReopen();
+  });
+}
 $("btn-discard").addEventListener("click", async () => {
   const r = await ask("discard");
   if (r && r.ok) say(T.discarded(r.result.discarded)); else say(r ? r.error : T.error, true);

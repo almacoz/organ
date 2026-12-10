@@ -68,7 +68,7 @@ flowchart LR
 | 🕸️ **Context, connected** | Every tab stays linked to the search that led to it, the pages after it and the files you downloaded: `Search → Page → Page → File`. |
 | ↩️ **Pick up where you left off** | Come back after days and the agent offers *"pick up «types of machine learning» or «english lessons»?"*, then rebuilds the trail by session: search → pages → downloads, with your notes and the tabs still pending. |
 | 👤 **One graph per Chrome profile** | Work and personal accounts never mix in sessions, saved tabs or resume suggestions. Ask the agent for `profile="Work"`. |
-| 🧠 **Memory on the nodes** | The agent writes notes, tags and reminders *onto* the pages and files they're about. Your history stays read-only. |
+| 🧠 **Memory on the nodes** | The agent writes notes, tags and reminders *onto* the pages and files they're about. It can't change your history; it can only *forget* a site you ask it to, after showing you what will go. |
 | 🔒 **Local, with a shield** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets first. |
 
 ## Try it in one minute
@@ -166,7 +166,8 @@ Cypher features used: `MERGE` upserts in `UNWIND` batches, variable-length paths
 The shield ([`privacy.py`](privacy.py)) works when history is stored and on **every MCP response**: blocked
 domains (password managers, banks, `localhost`) never enter the graph; OAuth codes, tokens and API keys become
 `REDACTED`; emails become `[REDACTED_EMAIL]`; invisible prompt-injection characters are stripped. Agents get
-**read-only** Relate connections, and the write tools can only touch notes, tags, projects and reminders.
+**read-only** Relate connections; the write tools only touch notes, tags, projects and reminders, and `forget_site`
+only removes a site after a preview and your yes.
 Details: [reference](docs/REFERENCE.md#3-local-by-design-with-a-shield-for-cloud-agents).
 
 Two things worth knowing:

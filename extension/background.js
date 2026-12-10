@@ -76,7 +76,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     save: () => bgSnapshot(false, false, true),            // capture only on an explicit click
     park: () => bgSnapshot(true, !!msg.includePinned, true),
     nudgeNow: () => pollNudges(),
-    reopen: () => bgReopenLast(),
+    reopen: () => bgReopenLast(msg.part === "older" ? "older" : "recent"),
     discard: () => bgDiscard(),
     openLazy: () => bgOpenLazy((msg.urls || []).filter(u => TRACKABLE.test(u)).slice(0, 60), String(msg.title || "Organ").slice(0, 40)),
   }[msg && msg.cmd];
