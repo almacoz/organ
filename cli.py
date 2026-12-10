@@ -422,6 +422,16 @@ def cmd_privacy(args: argparse.Namespace) -> int:
         pol["blocked_domains"] = sorted(cur)
         out = save_policy(pol)
         print(f"Saved {len(pol['blocked_domains'])} custom blocked domain(s) to {out}")
+        args.action = "purge"                  # and remove what was stored before it was blocked
+    if args.action == "purge":
+        with open_graph(args.db) as g:
+            res = g.purge_blocked(load_policy())
+        if res["domains"]:
+            print(f"Removed {res['pages']} page(s), {res['tabs']} saved tab(s) and {res['notes']} note(s) from "
+                  f"{len(res['domains'])} blocked domain(s): {', '.join(res['domains'][:12])}"
+                  + (" …" if len(res["domains"]) > 12 else ""))
+        else:
+            print("Nothing stored from blocked domains.")
         return 0
     if args.action == "unblock":
         if not args.domains:
@@ -733,7 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
     ch.set_defaults(func=cmd_chat)
 
     pr = sub.add_parser("privacy", help="inspect or edit the privacy firewall (blocked domains, redaction)")
-    pr.add_argument("action", choices=["show", "block", "unblock"], nargs="?", default="show")
+    pr.add_argument("action", choices=["show", "block", "unblock", "purge"], nargs="?", default="show")
     pr.add_argument("domains", nargs="*", help="domains to block or unblock (e.g. mail.google.com web.whatsapp.com)")
     pr.set_defaults(func=cmd_privacy)
     return p

@@ -1972,6 +1972,28 @@ class Graph:
 
 
     # -- open loops (tabs) and reminders --------------------------------- #
+    def purge_blocked(self, policy: dict | None = None) -> dict:
+        """Apply the privacy blocklist retroactively: delete pages (with their visits), saved tabs and agent notes
+        for every domain that is blocked now (localhost / LAN by default, plus `cli.py privacy block ...`).
+        Downloaded files stay; they just lose the link to a page that no longer exists."""
+        from privacy import is_blocked_url, load_policy
+        pol = policy if policy is not None else load_policy()
+        domains = [r["d"] for r in self.run("MATCH (p:Page) RETURN DISTINCT p.domain AS d") if r["d"]]
+        blocked = [d for d in domains if is_blocked_url(f"http://{d}/", pol)]
+        out = {"domains": blocked, "pages": 0, "tabs": 0, "notes": 0}
+        if not blocked:
+            return out
+        with self.transaction():
+            for d in blocked:
+                p = {"d": d}
+                out["tabs"] += int(self.run("MATCH (t:Tab)-[:SHOWS]->(:Page {domain: $d}) RETURN count(t) AS n", p)[0]["n"])
+                self.run("MATCH (t:Tab)-[:SHOWS]->(:Page {domain: $d}) DETACH DELETE t", p)
+                out["notes"] += int(self.run("MATCH (n:Note)-[:ABOUT]->(:Page {domain: $d}) RETURN count(n) AS n", p)[0]["n"])
+                self.run("MATCH (n:Note)-[:ABOUT]->(:Page {domain: $d}) DETACH DELETE n", p)
+                out["pages"] += int(self.run("MATCH (x:Page {domain: $d}) RETURN count(x) AS n", p)[0]["n"])
+                self.run("MATCH (x:Page {domain: $d}) DETACH DELETE x", p)
+        return out
+
     def save_tabs(self, tabs: Sequence[dict], close: bool = False, now: float | None = None,
                   capture: bool = False, profile: str = "") -> dict:
         """Store a snapshot of the browser's open tabs. With close=True they are marked 'parked'

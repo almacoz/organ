@@ -1103,3 +1103,18 @@ def test_visits_that_start_a_chain_are_kept_and_shown(demo, writable):
         exported = g.export_graph()
     assert any(p["url"].startswith("https://elevenlabs.io") for s in tl["sessions"] for p in s["pages"])
     assert any((n.get("url") or "").startswith("https://elevenlabs.io") for n in exported["nodes"])
+
+
+def test_purge_blocked_removes_pages_tabs_and_notes_of_blocked_domains(writable):
+    from privacy import load_policy
+    with open_graph(writable) as g:
+        g.save_tabs([{"url": "https://mail.google.com/mail/u/0/#inbox", "title": "Inbox"},
+                     {"url": "https://example.com/a", "title": "A"}])
+        g.upsert_pages([{"url": "http://localhost:3000/", "title": "dev", "domain": "localhost:3000", "last_visit": 1}])
+        pol = dict(load_policy(), blocked_domains=["mail.google.com"])
+        res = g.purge_blocked(pol)
+        left = {r["d"] for r in g.run("MATCH (p:Page) RETURN DISTINCT p.domain AS d")}
+        tabs = [r["u"] for r in g.run("MATCH (t:Tab) RETURN t.url AS u")]
+    assert "mail.google.com" in res["domains"] and "localhost:3000" in res["domains"] and res["tabs"] >= 1
+    assert "mail.google.com" not in left and "localhost:3000" not in left and "example.com" in left
+    assert all("mail.google.com" not in u for u in tabs)
