@@ -1442,10 +1442,27 @@ _TEMPLATE = """<!doctype html>
         if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
       }
     }
+    // Pages opened on their own (new tab, typed URL, a link from another app) have no edge: they join the
+    // other pages of the same browsing session (same `story` id from the server) instead of being dropped.
+    if (n.story) {
+      for (const m of data.nodes) {
+        if (m.story === n.story && !visited.has(m.id)) {
+          visited.add(m.id);
+          const q2 = [m.id];
+          while (q2.length) {
+            const cur = q2.shift();
+            compIds.push(cur);
+            for (const nb of undirected.get(cur) || []) {
+              if (!visited.has(nb)) { visited.add(nb); q2.push(nb); }
+            }
+          }
+        }
+      }
+    }
     const compSet = new Set(compIds);
     const compNodes = compIds.map(id => nodeById.get(id));
     const compEdges = allEdges.filter(e => compSet.has(e.source) && compSet.has(e.target));
-    if (!compEdges.length) continue;
+    if (!compEdges.length && !compNodes.some(x => x.kind === "page")) continue;
 
     const files = compNodes.filter(x => x.kind === "file");
     const pages = compNodes.filter(x => x.kind === "page");

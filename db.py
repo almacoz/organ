@@ -15,6 +15,7 @@ History layer (written only by `sync`):
   (:File {uid, filename, path, mime_type, downloaded_at, source_url})
   (:Search {term, last_used})
   (:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition}]->(:Page)
+  (:Page)-[:OPENED {visit_id, timestamp, transition, profile}]->(same Page)   # a visit with no page before it: new tab, typed URL, bookmark
   (:Page)-[:DOWNLOADED   {timestamp}]->(:File)
   (:Search)-[:RESULTED_IN]->(:Page)              # the search-results page of that term
   (:SyncState {source, last_visit_id})            # bookkeeping for incremental sync
@@ -132,6 +133,16 @@ SET e.timestamp = r.timestamp, e.transition = r.transition,
     e.profile = CASE WHEN r.profile IS NOT NULL AND r.profile <> '' THEN r.profile ELSE e.profile END
 """
 
+# A visit with no page before it (new tab, typed URL, bookmark, link from another app or extension) has no
+# NAVIGATED_TO edge, so it is kept as a self-loop: the page was OPENED at that time, in that profile.
+# A separate type, so every path query over NAVIGATED_TO is unchanged.
+UPSERT_OPENS = """
+UNWIND $rows AS r
+MATCH (p:Page {url: r.url})
+MERGE (p)-[o:OPENED {visit_id: r.visit_id}]->(p)
+SET o.timestamp = r.timestamp, o.transition = r.transition, o.profile = r.profile
+"""
+
 UPSERT_FILES = """
 UNWIND $rows AS r
 MERGE (f:File {uid: r.uid})
@@ -165,7 +176,7 @@ SET s.last_visit_id = $last_visit_id, s.synced_at = $synced_at,
 """
 
 LIST_PROFILES = """
-MATCH (s:SyncState)
+MATCH (s:SyncState) WHERE NOT s.source CONTAINS '#'
 RETURN s.source AS id, coalesce(s.label, '') AS label, s.synced_at AS synced_at
 ORDER BY s.source
 """
@@ -273,6 +284,16 @@ ORDER BY downloaded_at DESC, size(urls) DESC, ts DESC
 EXPORT_NAVIGATIONS = """
 MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
 RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain, a.last_visit AS src_last_visit,
+       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
+       e.timestamp AS timestamp, e.transition AS transition,
+       e.profile AS profile, e.visit_id AS visit_id
+ORDER BY e.timestamp DESC
+LIMIT $limit
+"""
+
+EXPORT_OPENS = """
+MATCH (b:Page)-[e:OPENED]->(b)
+RETURN b.url AS src, b.title AS src_title, b.domain AS src_domain, b.last_visit AS src_last_visit,
        b.url AS dst, b.title AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
        e.timestamp AS timestamp, e.transition AS transition,
        e.profile AS profile, e.visit_id AS visit_id
@@ -409,6 +430,16 @@ TIMELINE_NAVIGATIONS = """
 MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
 WHERE e.timestamp >= $start AND e.timestamp < $end
 RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain,
+       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain,
+       e.timestamp AS ts, e.profile AS profile, e.visit_id AS visit_id
+ORDER BY ts
+LIMIT $max_rows
+"""
+
+TIMELINE_OPENS = """
+MATCH (b:Page)-[e:OPENED]->(b)
+WHERE e.timestamp >= $start AND e.timestamp < $end
+RETURN b.url AS src, b.title AS src_title, b.domain AS src_domain,
        b.url AS dst, b.title AS dst_title, b.domain AS dst_domain,
        e.timestamp AS ts, e.profile AS profile, e.visit_id AS visit_id
 ORDER BY ts
@@ -932,6 +963,10 @@ class Graph:
         for batch in _batched(rows):
             self.run(UPSERT_NAVIGATIONS, {"rows": batch})
 
+    def upsert_opens(self, rows: Iterable[dict]) -> None:
+        for batch in _batched(rows):
+            self.run(UPSERT_OPENS, {"rows": batch})
+
     def upsert_files(self, rows: Iterable[dict]) -> None:
         for batch in _batched(rows):
             self.run(UPSERT_FILES, {"rows": batch})
@@ -1126,6 +1161,7 @@ class Graph:
         If `query` is given, only sessions whose pages, files or searches match it are kept.
         """
         nav_rows = self.run(EXPORT_NAVIGATIONS, {"limit": max(max_pages * 15, 3_000)})
+        open_rows = self.run(EXPORT_OPENS, {"limit": max(max_pages * 5, 1_000)})
         dl_rows = self.run(EXPORT_DOWNLOADS, {"limit": max(max_files * 3, 300)})
         labels = self._profile_labels()
 
@@ -1133,6 +1169,10 @@ class Graph:
         events = [
             ("nav", int(r["timestamp"] or 0), _profile_of(r.get("profile"), r.get("visit_id")), r)
             for r in nav_rows if r["src"] != r["dst"]
+        ]
+        events += [
+            ("nav", int(r["timestamp"] or 0), _profile_of(r.get("profile"), r.get("visit_id")), r)
+            for r in open_rows
         ]
         events += [
             ("dl", int(r["timestamp"] or r["downloaded_at"] or 0), _profile_of(r.get("profile"), r.get("dst")), r)
@@ -1152,7 +1192,7 @@ class Graph:
             cur["end"] = max(cur["end"], ts)
             cur["navs" if kind == "nav" else "dls"].append(r)
 
-        all_urls = {r["src"] for r in nav_rows} | {r["dst"] for r in nav_rows} | {r["src"] for r in dl_rows}
+        all_urls = {r["src"] for r in open_rows} | {r["src"] for r in nav_rows} | {r["dst"] for r in nav_rows} | {r["src"] for r in dl_rows}
         terms = self._search_terms_for(list(all_urls))
         needle = (query or "").strip().lower()
 
@@ -1180,8 +1220,9 @@ class Graph:
 
             for r in s["navs"]:
                 page(r["src"], r["src_title"], r["src_domain"], r["src_last_visit"])
-                page(r["dst"], r["dst_title"], r["dst_domain"], r["dst_last_visit"])
-                edges.append((r["src"], r["dst"], "NAVIGATED_TO", r))
+                if r["dst"] != r["src"]:                   # an OPENED visit is just the page, no edge
+                    page(r["dst"], r["dst_title"], r["dst_domain"], r["dst_last_visit"])
+                    edges.append((r["src"], r["dst"], "NAVIGATED_TO", r))
             for r in s["dls"]:
                 page(r["src"], r["src_title"], r["src_domain"], r["src_last_visit"])
                 fid = f"file:{r['dst']}"
@@ -1259,7 +1300,7 @@ class Graph:
                     "transition": r["transition"] if kind == "NAVIGATED_TO" else "download",
                     "ts": ts, "timestamp": iso(ts),
                 })
-            if not story_edges:
+            if not story_edges and not story_nodes:
                 continue
             if hidden:
                 for n in story_nodes:
@@ -1457,6 +1498,8 @@ class Graph:
             return {"error": "start must be before end"}
         max_rows = 5_000
         navs = self.run(TIMELINE_NAVIGATIONS, {"start": start_ts, "end": end_ts, "max_rows": max_rows})
+        navs = sorted(navs + self.run(TIMELINE_OPENS, {"start": start_ts, "end": end_ts, "max_rows": max_rows}),
+                      key=lambda e: e["ts"] or 0)
         dls = self.run(TIMELINE_DOWNLOADS, {"start": start_ts, "end": end_ts})
         labels = self._profile_labels()
 
@@ -1783,6 +1826,9 @@ class Graph:
                 "following multi-hop chains, require each hop to be at-or-after the previous one, "
                 f"within {SESSION_GAP_SECONDS} s, and in the same `profile` (browser account), or "
                 "you will stitch unrelated days or accounts together.",
+                "A visit with no page before it (new tab, typed URL, bookmark, link from an extension) is a "
+                "self-loop (p)-[:OPENED {timestamp, profile}]->(p); include it when asking what the user did "
+                "in a time window.",
                 "Page.domain has 'www.' stripped. Search.term is lower-case with single spaces.",
                 f"run_cypher is read-only and returns at most {MAX_CYPHER_ROWS} rows; add LIMIT.",
             ],

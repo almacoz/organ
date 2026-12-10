@@ -336,7 +336,10 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
     """Load ONE browser profile into an already-open writable graph."""
     rep = SyncReport(source=src.key)
     policy = load_policy()
-    watermark = 0 if full else graph.get_last_visit_id(src.key)
+    # v0.3 also stores visits that start a chain (OPENED); re-read each profile once to backfill them.
+    opens_key = f"{src.key}#opened"
+    backfill = not full and graph.get_last_visit_id(opens_key) == 0
+    watermark = 0 if (full or backfill) else graph.get_last_visit_id(src.key)
     rep.last_visit_id = watermark
 
     with snapshot(src.history) as conn, graph.transaction():
@@ -352,6 +355,7 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
         for chunk in iter_visit_chunks(conn, watermark):
             pages: dict[str, dict] = {}
             navs: list[dict] = []
+            opens: list[dict] = []
 
             def add_page(url: str, title: str | None, last_visit: int | None) -> None:
                 prev = pages.get(url)
@@ -390,8 +394,15 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                         "timestamp": chrome_to_unix(r["visit_time"]),
                         "transition": transition_name(r["transition"]),
                     })
+                elif not from_url:                    # new tab, typed URL, bookmark, link from another app
+                    opens.append({
+                        "url": url, "visit_id": f"{src.key}:{r['visit_id']}", "profile": src.key,
+                        "timestamp": chrome_to_unix(r["visit_time"]),
+                        "transition": transition_name(r["transition"]),
+                    })
             graph.upsert_pages(pages.values())
             graph.upsert_navigations(navs)
+            graph.upsert_opens(opens)
             rep.pages += len(pages)
             rep.navigations += len(navs)
 
@@ -443,6 +454,8 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
 
         # Watermark commits in the same transaction as the data it describes.
         graph.set_last_visit_id(src.key, rep.last_visit_id, int(time.time()), label=src.label)
+        if backfill or full:
+            graph.set_last_visit_id(opens_key, 1, int(time.time()), label="")
 
     tag = f"{src.key} [{src.label}]" if src.label else src.key
     log(f"  {tag}: {rep.pages} pages and {rep.navigations} navigations read since visit "

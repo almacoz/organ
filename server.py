@@ -42,6 +42,8 @@ class _State:
     db: str | None = None
     sync_every: float = 0          # seconds; 0 = never sync from the server
     last_sync: float = 0.0
+    version: int = 0               # bumped whenever the graph may have changed (sync, saved tabs, ...)
+    page_cache: tuple = (-1, 0.0, b"")   # (version, built_at, html): switching EN/ES must not rebuild it
     log = staticmethod(lambda msg: print(msg, file=sys.stderr))
 
 
@@ -56,6 +58,7 @@ def _sync_loop(first_delay: float = 60.0) -> None:
         try:
             from sync import sync
             sync(_State.db, log=lambda m: None)
+            _State.version += 1
             _State.log(f"history synced in {time.time() - _State.last_sync:.1f} s")
         except GraphLockedError:  # someone else (an agent, a request) has the file: try again soon
             delay = 60.0
@@ -122,13 +125,18 @@ class Handler(BaseHTTPRequestHandler):
             demo = Path(_State.db or "").name == "demo.rl" and (Path(_State.db).parent / "index.html")
             if demo and demo.exists():          # demo graph: the prebuilt page that includes the agent replay
                 html = demo.read_text(encoding="utf-8")
+                body = html.encode()
             else:
-                from viewer import render_html
-                with open_graph(_State.db, read_only=True) as g:
-                    html = render_html(g.export_graph(), title="Organ")
+                ver, built, cached = _State.page_cache
+                if ver == _State.version and time.time() - built < 120 and cached:
+                    body = cached              # same data: the language is applied in the page itself
+                else:
+                    from viewer import render_html
+                    with open_graph(_State.db, read_only=True) as g:
+                        body = render_html(g.export_graph(), title="Organ").encode()
+                    _State.page_cache = (_State.version, time.time(), body)
         except GraphLockedError as exc:
             return self._send(503, {"error": str(exc)})
-        body = html.encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -143,6 +151,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and self.path.partition("?")[0] in ("/", "/dashboard"):
             return self._dashboard()
         why = self._allowed()
+        if method == "POST" and not why:
+            _State.version += 1                # saved tabs, resolved loops... the dashboard must be rebuilt
         if why:
             return self._send(403, {"error": why})
         path, _, query = self.path.partition("?")

@@ -1086,3 +1086,20 @@ def test_save_tabs_skips_blocked_domains_and_does_not_close_them(writable):
         assert res["blocked"] == 1 and res["saved"] == ["https://example.com/article"]
         stored = g.run("MATCH (t:Tab) RETURN t.url AS u")
         assert [r["u"] for r in stored] == ["https://example.com/article"]
+
+
+def test_visits_that_start_a_chain_are_kept_and_shown(demo, writable):
+    """A new tab / typed URL / link from an extension has no previous page: it is still activity."""
+    with open_graph(demo, read_only=True) as g:
+        assert g.run("MATCH ()-[o:OPENED]->() RETURN count(o) AS n")[0]["n"] > 0
+        assert not any("#" in p.get("id", "") for p in g.profiles())       # bookkeeping is not a profile
+    now = int(time.time())
+    with open_graph(writable) as g:
+        g.upsert_pages([{"url": "https://elevenlabs.io/app/sound-effects", "title": "Sound Effects | ElevenLabs",
+                         "domain": "elevenlabs.io", "last_visit": now - 60}])
+        g.upsert_opens([{"url": "https://elevenlabs.io/app/sound-effects", "visit_id": "chrome:Default:999999",
+                         "profile": "chrome:Default", "timestamp": now - 60, "transition": "link"}])
+        tl = g.timeline(start="10m", end="now")
+        exported = g.export_graph()
+    assert any(p["url"].startswith("https://elevenlabs.io") for s in tl["sessions"] for p in s["pages"])
+    assert any((n.get("url") or "").startswith("https://elevenlabs.io") for n in exported["nodes"])

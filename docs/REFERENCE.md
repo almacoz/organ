@@ -152,6 +152,7 @@ History layer — written only by `sync`, read-only for agents
   (:File   {uid, filename, path, mime_type, downloaded_at, source_url})
   (:Search {term, last_used})
   (:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition}]->(:Page)
+  (:Page)-[:OPENED {visit_id, timestamp, transition, profile}]->(same Page)   # a visit with no page before it: new tab, typed URL, bookmark
   (:Page)-[:DOWNLOADED   {timestamp}]->(:File)
   (:Search)-[:RESULTED_IN]->(:Page)                       -- the results page of that query
   (:SyncState {source, last_visit_id})                     -- incremental sync watermark
