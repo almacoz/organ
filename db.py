@@ -1385,7 +1385,8 @@ class Graph:
             n_pages = sum(x["pages_visited"] for x in ss)
             score = len(active_days) * 3 + min(n_pages, 30) / 6 + (1 if related else 0) - min(idle, 30) / 15
             ranked.append((score, idx, {
-                "topic": min(t["terms"], key=lambda x: (len(x), x)),   # the shortest phrasing is usually the most general
+                # the phrasing that carries most of the topic's words (tie: the shortest) names it best
+                "topic": min(t["terms"], key=lambda x: (-len(t["words"] & words(x)), len(x), x)),
                 "searches": sorted(t["terms"], key=len)[:4],
                 "_terms": sorted(t["terms"]),
                 "working_days": len(active_days),
@@ -1402,11 +1403,12 @@ class Graph:
 
         ranked.sort(key=lambda r: -r[0])
         out: list[dict] = []
-        taken: list[frozenset] = []
+        taken: list[tuple[frozenset, set]] = []
         for _, idx, c in ranked:
-            if any(len(idx & other) / len(idx) >= 0.6 for other in taken):
+            terms = set(c["_terms"])
+            if any(len(idx & o_idx) / len(idx) >= 0.6 or terms & o_terms for o_idx, o_terms in taken):
                 continue                                         # the same story as a better-ranked topic
-            taken.append(idx)
+            taken.append((idx, terms))
             out.append(c)
             if len(out) >= max(1, min(int(limit), 10)):
                 break
