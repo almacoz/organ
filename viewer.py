@@ -717,21 +717,40 @@ _TEMPLATE = """<!doctype html>
     stroke-dasharray: 8 4;
     animation: edgeFlow 0.85s linear infinite;
   }
-  .agent-head { margin-bottom: 10px; }
-  .agent-head h3 { margin: 0 0 4px; font-size: 14.5px; letter-spacing: -0.01em; }
-  .agent-controls { display: flex; gap: 6px; margin: 8px 0 8px; }
-  .agent-controls button { flex: 1; justify-content: center; font-size: 12px; white-space: nowrap; flex-wrap: nowrap; gap: 4px; }
+  /* Agent Chat UI */
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .chat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .chat-head h3 { margin: 0; font-size: 13.5px; letter-spacing: -0.01em; }
+  .chat-counter {
+    font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted);
+    background: var(--surface-2);
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .agent-controls { display: flex; gap: 5px; margin: 6px 0 8px; }
+  .agent-controls button { justify-content: center; font-size: 12px; white-space: nowrap; gap: 4px; padding: 6px 9px; }
   .agent-controls button.primary {
+    flex: 1;
     background: linear-gradient(135deg, #4262ff 0%, #8b5cf6 100%);
     box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
   }
   .agent-controls button.primary:hover { filter: brightness(1.06); }
   .agent-progress {
-    height: 4px;
+    height: 3px;
     border-radius: 999px;
     background: var(--surface-2);
     overflow: hidden;
-    margin: 0 0 9px;
+    margin: 0 0 10px;
   }
   .agent-progress-bar {
     height: 100%;
@@ -740,55 +759,107 @@ _TEMPLATE = """<!doctype html>
     background: linear-gradient(90deg, #4262ff 0%, #8b5cf6 100%);
     transition: width 0.3s ease;
   }
-  .agent-kawaii {
-    min-height: 28px;
-    margin: 0 0 10px;
-    padding: 6px 10px;
-    border-radius: 9px;
-    background: var(--surface-2);
+  .chat-feed {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+  .chat-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    cursor: pointer;
+    border-radius: 12px;
+    padding: 4px;
+    transition: background 0.15s;
+  }
+  .chat-turn.active {
+    background: rgba(139, 92, 246, 0.06);
+  }
+  .msg-user {
+    align-self: flex-end;
+    max-width: 88%;
+    background: linear-gradient(135deg, #4262ff 0%, #5b6cff 100%);
+    color: #ffffff;
+    padding: 8px 12px;
+    border-radius: 14px 14px 4px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.38;
+    box-shadow: 0 2px 8px rgba(66, 98, 255, 0.25);
+    animation: msgIn 0.24s ease-out both;
+  }
+  .msg-bot {
+    align-self: flex-start;
+    max-width: 96%;
+    background: var(--surface-solid);
     border: 1px solid var(--border);
-    font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--accent);
+    padding: 9px 11px;
+    border-radius: 4px 14px 14px 14px;
+    box-shadow: var(--shadow-sm);
+    animation: msgIn 0.26s ease-out both;
+  }
+  .chat-turn.active .msg-bot {
+    border-color: rgba(139, 92, 246, 0.55);
+  }
+  .msg-bot-head {
     display: flex;
     align-items: center;
-    transition: opacity 0.15s;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
   }
-  .agent-kawaii:empty { display: none; }
-  .agent-step {
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 9px 11px;
-    margin-bottom: 7px;
-    cursor: pointer;
-    background: var(--surface-solid);
-    box-shadow: var(--shadow-sm);
-    transition: border-color 0.15s, background 0.15s, transform 0.14s, box-shadow 0.15s;
+  .msg-bot-name {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
-  .agent-step:hover { border-color: #8b5cf6; transform: translateY(-1px); }
-  .agent-step.active {
-    border-color: #8b5cf6;
-    background: rgba(139, 92, 246, 0.09);
-    box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.15);
-    padding: 11px 12px;
+  .msg-bot-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #8b5cf6;
   }
-  .agent-q { font-size: 12.5px; font-weight: 600; line-height: 1.35; margin-bottom: 0; padding-right: 34px; }
-  .agent-step.active .agent-q { margin-bottom: 7px; }
-  .agent-call {
-    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  .msg-tool {
+    font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
     color: #8b5cf6;
-    background: rgba(139, 92, 246, 0.09);
-    border-radius: 7px;
-    padding: 5px 8px;
+    background: rgba(139, 92, 246, 0.1);
+    border-radius: 6px;
+    padding: 3px 7px;
+    margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-bottom: 7px;
   }
-  .agent-lines { margin: 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--muted); line-height: 1.42; }
-  .agent-lines li { margin: 3px 0; white-space: pre-wrap; word-break: break-word; }
-  .agent-step:not(.active) .agent-call,
-  .agent-step:not(.active) .agent-lines { display: none; }
-  .agent-num { font-size: 10.5px; color: var(--muted); float: right; font-variant-numeric: tabular-nums; }
+  .msg-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.45;
+  }
+  .msg-lines li {
+    margin: 3px 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg-lines li:not(:first-child) { color: var(--muted); font-size: 11.5px; }
+  .msg-thinking {
+    align-self: flex-start;
+    background: var(--surface-2);
+    border: 1px dashed rgba(139, 92, 246, 0.45);
+    border-radius: 4px 14px 14px 14px;
+    padding: 8px 11px;
+    font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent);
+    animation: msgIn 0.2s ease-out both;
+  }
+  .msg-thinking:empty { display: none; }
 
   /* Collapsible day / category groups in left drawer */
   .left-hint {
@@ -958,8 +1029,8 @@ _TEMPLATE = """<!doctype html>
 <!-- Top-Center Island -->
 <div class="island bar-tc">
   <div class="seg" role="tablist">
-    <button id="btn-story" class="active" type="button">Una historia</button>
-    <button id="btn-all" type="button">Mapa general</button>
+    <button id="btn-story" class="active" type="button" title="Ver solo el recorrido seleccionado">Recorrido</button>
+    <button id="btn-all" type="button" title="Ver varios recorridos juntos">Todo</button>
   </div>
   <select id="sort-select" aria-label="Ordenar historias" style="display:none">
     <option value="recent">Más recientes</option>
@@ -1072,7 +1143,10 @@ _TEMPLATE = """<!doctype html>
     const EN = {
       "Pizarra de historias de navegación": "Board of browsing stories",
       "Mostrar u ocultar lista de historias": "Show or hide the list", "Buscar tema, archivo o sitio…": "Search topic, file or site…",
-      "Buscar": "Search", "Una historia": "One story", "Mapa general": "Overview", "Ordenar historias": "Sort stories",
+      "Buscar": "Search", "Recorrido": "Trail", "Todo": "All",
+      "Ver solo el recorrido seleccionado": "View only the selected trail",
+      "Ver varios recorridos juntos": "View multiple trails together",
+      "Ordenar historias": "Sort stories",
       "Abrir sitios ↗": "Open sites ↗", "Mostrar u ocultar panel de detalles": "Show or hide details",
       "Cambiar entre tema claro y oscuro": "Toggle light / dark theme", "Historial": "History",
       "Tus recorridos conectados, agrupados por día": "Your connected browsing stories, grouped by day",
@@ -2199,11 +2273,20 @@ _TEMPLATE = """<!doctype html>
   const trace = data.agent_trace;
   const agentPanel = document.getElementById("agent-panel");
   let agentStep = -1;
-  let agentTimer = null;
+  let agentPlaying = false;
+  let agentWaitTimer = null;
+  let agentNextTimer = null;
   let kawaiiLoader = null;
+  let renderedSteps = new Set();
+
+  function clearAgentTimers() {
+    if (agentWaitTimer) { clearTimeout(agentWaitTimer); agentWaitTimer = null; }
+    if (agentNextTimer) { clearTimeout(agentNextTimer); agentNextTimer = null; }
+  }
 
   function stopAgentPlay() {
-    if (agentTimer) { clearInterval(agentTimer); agentTimer = null; }
+    agentPlaying = false;
+    clearAgentTimers();
     if (kawaiiLoader) kawaiiLoader.stop();
     const b = document.getElementById("agent-play");
     if (b) b.textContent = L("▶ Reproducir", "▶ Play");
@@ -2217,17 +2300,10 @@ _TEMPLATE = """<!doctype html>
     });
   }
 
-  function showAgentStep(i, { scroll = true } = {}) {
+  function highlightGraphForStep(i) {
     if (!trace || !trace.steps[i]) return;
-    agentStep = i;
-    const bar = document.getElementById("agent-progress-bar");
-    if (bar) bar.style.width = `${Math.round(((i + 1) / trace.steps.length) * 100)}%`;
-    agentPanel.querySelectorAll(".agent-step").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === i));
-    const el = agentPanel.querySelector(`.agent-step[data-i="${i}"]`);
-    if (el && scroll) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const hits = nodesForKeys(trace.steps[i].highlight);
     if (!hits.length) { agentKeep = null; selectedNodeId = null; applyHighlight(); return; }
-    // The story (session) that contains most of what the tool returned.
     let best = null, bestCount = 0;
     for (const s of stories) {
       const c = hits.filter(h => s.nodeSet.has(h.id)).length;
@@ -2246,67 +2322,169 @@ _TEMPLATE = """<!doctype html>
     agentKeep = new Set(hits.filter(h => best.nodeSet.has(h.id)).map(h => h.id));
     applyHighlight();
     fitNodes(agentKeep);
-    pillTitleEl.textContent = `🤖 ${L("Paso", "Step")} ${i + 1}: ${trace.steps[i].tool}`;
-    pillSubEl.textContent = `${agentKeep.size} ${agentKeep.size === 1 ? L("tarjeta resaltada", "card highlighted") : L("tarjetas resaltadas", "cards highlighted")}`;
+    pillTitleEl.textContent = `🤖 ${trace.steps[i].tool}`;
+    pillSubEl.textContent = `${agentKeep.size} ${agentKeep.size === 1 ? L("tarjeta conectada", "connected card") : L("tarjetas conectadas", "connected cards")}`;
+  }
+
+  function scrollChatBottom() {
+    const body = document.querySelector(".tab-body");
+    if (body) body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+  }
+
+  function setChatProgress(i) {
+    const bar = document.getElementById("agent-progress-bar");
+    if (bar) bar.style.width = `${Math.round(((i + 1) / trace.steps.length) * 100)}%`;
+    const counter = document.getElementById("chat-counter");
+    if (counter) counter.textContent = `${i + 1}/${trace.steps.length}`;
+    const feed = document.getElementById("chat-feed");
+    if (feed) feed.querySelectorAll(".chat-turn").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === i));
+  }
+
+  function ensureTurnDom(i, { withAnswer = true } = {}) {
+    const feed = document.getElementById("chat-feed");
+    if (!feed || !trace || !trace.steps[i]) return null;
+    const st = trace.steps[i];
+    let turn = feed.querySelector(`.chat-turn[data-i="${i}"]`);
+    if (!turn) {
+      turn = document.createElement("div");
+      turn.className = "chat-turn";
+      turn.dataset.i = String(i);
+      const qText = st.question ? ((LANG === "es" && st.question_es) || st.question) : (st.at || st.tool);
+      turn.innerHTML = `<div class="msg-user">${esc(qText)}</div>`;
+      turn.addEventListener("click", () => {
+        stopAgentPlay();
+        agentStep = i;
+        setChatProgress(i);
+        highlightGraphForStep(i);
+      });
+      feed.appendChild(turn);
+    }
+    if (withAnswer && !turn.querySelector(".msg-bot")) {
+      const lines = ((LANG === "es" && st.lines_es) || st.lines || []).slice(0, 5);
+      const bot = document.createElement("div");
+      bot.className = "msg-bot";
+      bot.innerHTML = `
+        <div class="msg-bot-head">
+          <span class="msg-bot-name"><i class="msg-bot-dot"></i>Organ</span>
+          <span class="agent-num">#${i + 1}</span>
+        </div>
+        <div class="msg-tool" title="${esc(st.call)}">⚡ ${esc(tidyUrls(st.call))}</div>
+        <ul class="msg-lines">${lines.map(l => `<li>${esc(tidyUrls(l))}</li>`).join("")}</ul>`;
+      turn.appendChild(bot);
+      renderedSteps.add(i);
+    }
+    return turn;
+  }
+
+  function showAgentStep(i, { animate = false, autoNext = false } = {}) {
+    if (!trace || !trace.steps[i]) return;
+    clearAgentTimers();
+    agentStep = i;
+    setChatProgress(i);
+
+    const thinkBubble = document.getElementById("chat-thinking");
+    if (!animate || renderedSteps.has(i)) {
+      if (kawaiiLoader) kawaiiLoader.stop();
+      if (thinkBubble) thinkBubble.textContent = "";
+      // Make sure earlier steps up to i exist so the chat feels continuous
+      for (let k = 0; k <= i; k++) ensureTurnDom(k, { withAnswer: true });
+      setChatProgress(i);
+      highlightGraphForStep(i);
+      const turn = document.querySelector(`.chat-turn[data-i="${i}"]`);
+      if (turn) turn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      if (autoNext && agentPlaying && i < trace.steps.length - 1) {
+        agentNextTimer = setTimeout(() => showAgentStep(i + 1, { animate: true, autoNext: true }), 3200);
+      } else if (autoNext && i >= trace.steps.length - 1) {
+        stopAgentPlay();
+      }
+      return;
+    }
+
+    // Simulated realistic turn: 1) User sends message -> 2) Organ thinks -> 3) Bingo + Graph lights up + Reply!
+    ensureTurnDom(i, { withAnswer: false });
+    const feed = document.getElementById("chat-feed");
+    if (feed && thinkBubble) feed.appendChild(thinkBubble);
+    scrollChatBottom();
+
+    if (kawaiiLoader) kawaiiLoader.start();
+    agentWaitTimer = setTimeout(() => {
+      ensureTurnDom(i, { withAnswer: true });
+      setChatProgress(i);
+      highlightGraphForStep(i);
+      scrollChatBottom();
+      if (kawaiiLoader) {
+        kawaiiLoader.triggerBingoAndDance(1150, () => {
+          if (autoNext && agentPlaying) {
+            if (i < trace.steps.length - 1) {
+              agentNextTimer = setTimeout(() => showAgentStep(i + 1, { animate: true, autoNext: true }), 2200);
+            } else {
+              stopAgentPlay();
+            }
+          }
+        });
+      }
+    }, 1150);
+  }
+
+  function resetAgentChat() {
+    stopAgentPlay();
+    renderedSteps.clear();
+    agentStep = -1;
+    const feed = document.getElementById("chat-feed");
+    const thinkBubble = document.getElementById("chat-thinking");
+    if (feed) {
+      feed.innerHTML = "";
+      if (thinkBubble) { thinkBubble.textContent = ""; feed.appendChild(thinkBubble); }
+    }
+    showAgentStep(0, { animate: true, autoNext: false });
   }
 
   if (trace && trace.steps && trace.steps.length) {
     document.getElementById("tab-btn-agent").hidden = false;
     agentPanel.innerHTML = `
-      <div class="agent-head">
-        <h3>${esc((LANG === "es" && trace.title_es) || trace.title || L("Agente", "Agent"))}</h3>
-        <p class="meta" style="margin:0">${L("Clic en un paso o ▶ Reproducir para ver el recorrido.", "Click a step or ▶ Play to trace it on the graph.")}</p>
+      <div class="chat-head">
+        <h3>🤖 ${L("Conversación con Organ", "Chat with Organ")}</h3>
+        <span id="chat-counter" class="chat-counter">1/${trace.steps.length}</span>
       </div>
       <div class="agent-controls">
-        <button id="agent-prev" type="button" title="←">◀</button>
+        <button id="agent-prev" type="button" title="${L("Anterior (←)", "Previous (←)")}">◀</button>
         <button id="agent-play" type="button" class="primary">${L("▶ Reproducir", "▶ Play")}</button>
-        <button id="agent-next" type="button" title="→">▶|</button>
+        <button id="agent-next" type="button" title="${L("Siguiente (→)", "Next (→)")}">▶|</button>
+        <button id="agent-reset" type="button" title="${L("Reiniciar chat", "Restart chat")}">↺</button>
       </div>
       <div class="agent-progress"><div id="agent-progress-bar" class="agent-progress-bar"></div></div>
-      <div id="agent-kawaii" class="agent-kawaii" aria-live="polite"></div>
-      ${trace.steps.map((st, i) => `
-        <div class="agent-step" data-i="${i}">
-          <span class="agent-num">${i + 1}/${trace.steps.length}</span>
-          ${st.question ? `<div class="agent-q">${esc((LANG === "es" && st.question_es) || st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
-          <div class="agent-call" title="${esc(st.call)}">${esc(tidyUrls(st.call))}</div>
-          <ul class="agent-lines">${((LANG === "es" && st.lines_es) || st.lines).map(l => `<li>${esc(tidyUrls(l))}</li>`).join("")}</ul>
-        </div>`).join("")}`;
-    const kawaiiEl = document.getElementById("agent-kawaii");
+      <div id="chat-feed" class="chat-feed">
+        <div id="chat-thinking" class="msg-thinking" aria-live="polite"></div>
+      </div>`;
+
+    const thinkEl = document.getElementById("chat-thinking");
     kawaiiLoader = new KawaiiAgentLoader({
       lang: LANG,
-      onUpdate: txt => { if (kawaiiEl) kawaiiEl.textContent = txt; },
+      baseSpeed: 320,
+      onUpdate: txt => { if (thinkEl) thinkEl.textContent = txt; },
     });
-    agentPanel.querySelectorAll(".agent-step").forEach(el =>
-      el.addEventListener("click", () => {
-        stopAgentPlay();
-        showAgentStep(Number(el.dataset.i), { scroll: false });
-        kawaiiLoader.triggerBingoAndDance(1300);
-      }));
+
     document.getElementById("agent-prev").addEventListener("click", () => {
       stopAgentPlay();
-      showAgentStep(Math.max(0, agentStep - 1));
-      kawaiiLoader.triggerBingoAndDance(1300);
+      showAgentStep(Math.max(0, agentStep - 1), { animate: false });
     });
     document.getElementById("agent-next").addEventListener("click", () => {
       stopAgentPlay();
-      showAgentStep(Math.min(trace.steps.length - 1, agentStep + 1));
-      kawaiiLoader.triggerBingoAndDance(1300);
+      const nextIdx = Math.min(trace.steps.length - 1, agentStep + 1);
+      showAgentStep(nextIdx, { animate: !renderedSteps.has(nextIdx) });
     });
+    document.getElementById("agent-reset").addEventListener("click", resetAgentChat);
     document.getElementById("agent-play").addEventListener("click", ev => {
-      if (agentTimer) { stopAgentPlay(); return; }
+      if (agentPlaying) { stopAgentPlay(); return; }
+      agentPlaying = true;
       ev.currentTarget.textContent = L("⏸ Pausa", "⏸ Pause");
-      if (agentStep >= trace.steps.length - 1) agentStep = -1;
-      const playStep = idx => {
-        showAgentStep(idx);
-        kawaiiLoader.triggerBingoAndDance(1600, () => {
-          if (agentTimer && agentStep < trace.steps.length - 1) kawaiiLoader.start();
-        });
-      };
-      playStep(agentStep + 1);
-      agentTimer = setInterval(() => {
-        if (agentStep >= trace.steps.length - 1) { stopAgentPlay(); return; }
-        playStep(agentStep + 1);
-      }, 4500);
+      if (agentStep >= trace.steps.length - 1) {
+        renderedSteps.clear();
+        agentStep = -1;
+        const feed = document.getElementById("chat-feed");
+        if (feed) { feed.innerHTML = ""; feed.appendChild(thinkEl); }
+      }
+      showAgentStep(agentStep + 1, { animate: true, autoNext: true });
     });
   }
 
@@ -2319,7 +2497,8 @@ _TEMPLATE = """<!doctype html>
       drawerRight.classList.remove("collapsed");
       toggleRightBtn.classList.add("on");
     }
-    showAgentStep(0, { scroll: false });
+    // Start immediately with the first turn animated cleanly into the chat!
+    showAgentStep(0, { animate: true, autoNext: false });
     window.addEventListener("keydown", ev => {
       if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
       if (!document.getElementById("tab-agent").classList.contains("active")) return;
