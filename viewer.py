@@ -1330,6 +1330,22 @@ _TEMPLATE = """<!doctype html>
     s = String(s || "").trim();
     return s.length <= n ? s : s.slice(0, n - 1) + "…";
   };
+  // pages saved without a title would show their raw URL as the heading: build a readable one from the address
+  const niceTitle = n => {
+    const t = String(n.title || "").trim(), u = String(n.url || "");
+    if (n.kind !== "page" || !(/^https?:\\/\\//i.test(t) || (u && t === u))) return t;
+    try {
+      const p = new URL(u || t);
+      const host = p.hostname.replace(/^www\\./, "");
+      const segs = p.pathname.split("/").filter(x => x && !/^\\d+$/.test(x) && !/^[0-9a-f-]{16,}$/i.test(x));
+      let last = "";
+      try { last = decodeURIComponent(segs[segs.length - 1] || ""); } catch { last = segs[segs.length - 1] || ""; }
+      last = last.replace(/[-_+]+/g, " ").replace(/\\.\\w{2,4}$/, "").trim();
+      const isAuth = /login|signin|sign-in|sso|oauth|authoriz|identity/i.test(p.hostname + p.pathname);
+      const what = isAuth ? L("Inicio de sesión", "Sign in") : (last ? last.charAt(0).toUpperCase() + last.slice(1) : "");
+      return clip(what ? `${what} · ${host}` : host, 60);
+    } catch { return clip(t, 60); }
+  };
   const openUrl = url => {
     if (url && /^https?:\\/\\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
   };
@@ -1393,6 +1409,7 @@ _TEMPLATE = """<!doctype html>
   const undirected = new Map();
 
   for (const n of data.nodes) {
+    n.title = niceTitle(n);
     nodeById.set(n.id, n);
     incoming.set(n.id, []);
     outgoing.set(n.id, []);
