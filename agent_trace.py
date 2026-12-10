@@ -63,6 +63,9 @@ def _age(text: str, lang: str) -> str:
     return text
 
 
+import loops as _loops
+
+
 def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list[str], list[str]]:
     """(lines to show, keys to highlight) for one tool result."""
     P = _P["es" if lang == "es" else "en"]
@@ -177,7 +180,6 @@ def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list
             lines.append(f"{l['emoji']} {l['title'][:60]} ({P['idle'].format(age=_age(l['idle'], lang))}){why}")
             keys.append(l["url"])
     elif tool == "group_open_loops":
-        import loops as _loops
         lines.append(_loops.msg("threads_summary", lang, n=result.get("pending", 0),
                                 t=len(result.get("threads", [])), s=len(result.get("standalone", []))))
         for t in result.get("threads", [])[:3]:
@@ -191,25 +193,15 @@ def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list
                 keys.append(t["via"]["key"])
     elif tool == "suggest_resume":
         cands = result.get("candidates", [])[:3]
-        if lang == "es" and cands:
-            names = [f"«{c.get('topic', '')}»" for c in cands if c.get("topic")]
-            if len(names) == 1:
-                lines.append(f"¿Quieres retomar {names[0]}?")
-            elif len(names) >= 2:
-                lines.append(f"¿Quieres retomar {', '.join(names[:-1])} o {names[-1]}?")
-            for c in cands:
-                d = int(c.get("days_worked", 1))
-                ago = int(c.get("days_ago", 1))
-                last_t = c.get("left_off_at", "")
-                d_txt = f"{d} día" if d == 1 else f"{d} días"
-                ago_txt = f"hace {ago} día" if ago == 1 else f"hace {ago} días"
-                lines.append(f"↩️ «{c.get('topic', '')}»: {d_txt} ({ago_txt}). Te quedaste en «{last_t}».")
-                keys.extend(p["url"] for p in c.get("last_pages", []))
-        else:
-            lines.append(result.get("ask", ""))
-            for c in cands:
-                lines.append("↩️ " + c["summary"])
-                keys.extend(p["url"] for p in c.get("last_pages", []))
+        names = [c["topic"] for c in cands]
+        key = {0: "resume_none", 1: "resume_ask_one", 2: "resume_ask_two"}.get(len(names), "resume_ask_many")
+        lines.append(_loops.msg(key, lang, **dict(zip("abc", names))))
+        for c in cands:
+            n = c["working_days"]
+            unit = ("día" if n == 1 else "días") if lang == "es" else ("day" if n == 1 else "days")
+            lines.append("↩️ " + _loops.msg("resume_item", lang, topic=c["topic"], days=f"{n} {unit}",
+                                            idle=_age(c["idle"], lang), where=c["left_off_at"]["title"][:70] or "…"))
+            keys.extend(p["url"] for p in c.get("last_pages", []))
     elif tool == "remind_me":
         sv = result.get("saved", {})
         if sv:
