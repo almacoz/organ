@@ -26,7 +26,7 @@ python cli.py serve --sync-every 15m                     # bridge for the extens
 
 ## 1. Close your tabs without fear
 
-Forty open tabs are forty things you're afraid to forget. The extension ([`extension/`](extension/)) turns each one
+Forty open tabs are forty things you're afraid to forget. The extension ([`extension/`](../extension/)) turns each one
 into an **open loop**: a small state machine stored in the graph as `(:Tab)-[:SHOWS]->(:Page)`.
 
 1. **Save & close all.** Every tab goes to the local bridge (`127.0.0.1:47811`) and becomes a *parked* `(:Tab)`.
@@ -85,7 +85,7 @@ flowchart LR
 | Answers with **Ollama** (`./organ chat`) | The model runs on your machine: **nothing leaves the computer**. |
 | Answers with **Claude / Cursor / Codex** | The client sends *the tool results it requested* to its model provider, after the shield below. |
 
-**The shield** ([`privacy.py`](privacy.py)) works at two boundaries: when history is stored (`sync`, saved tabs) and
+**The shield** ([`privacy.py`](../privacy.py)) works at two boundaries: when history is stored (`sync`, saved tabs) and
 on **every MCP response**, `run_cypher` included:
 - **Blocked domains** never enter the graph, and are masked if already there. Defaults: password managers, banks
   and payment portals, `localhost` / LAN hosts. Add your own: `./organ privacy block mail.google.com web.whatsapp.com`.
@@ -106,7 +106,7 @@ list in code, numbers it, and understands replies like *"3 is done, 4 on Friday"
 
 ## What an agent does with it
 
-Tool calls recorded from the MCP server on [`demo/demo.rl`](demo/demo.rl) (trimmed):
+Tool calls recorded from the MCP server on [`demo/demo.rl`](../demo/demo.rl) (trimmed):
 
 ```text
 User: I closed all my tabs. What did I leave pending?
@@ -212,7 +212,7 @@ Every command works on the demo too: `./organ --db demo/demo.rl threads`.
 | `cypher "<query>" [--params JSON]` | Read-only Cypher. |
 | `note TARGET [--text …] [--tag …] [--project …]` / `recall [words] [--tag] [--project]` | Write to / read from the agent memory layer by hand. |
 | `view [--query TOPIC] [--out FILE] [--max-stories 60] [--agent-trace FILE] [--no-open]` | Export the zero-CDN interactive viewer (one story per browsing session). `--agent-trace` adds a replay of a recorded agent session. |
-| `demo [--no-open]` | Rebuild `demo/demo_History`, `demo/demo.rl` and `demo/index.html` (viewer + scripted agent replay). See [`demo/README.md`](demo/README.md). |
+| `demo [--no-open]` | Rebuild `demo/demo_History`, `demo/demo.rl` and `demo/index.html` (viewer + scripted agent replay). See [`demo/README.md`](../demo/README.md). |
 | `serve [--port 47811] [--sync-every 15m]` | Local bridge for the browser extension (save / close tabs, nudges). 127.0.0.1 only. |
 | `threads [--hops 4] [--json]` | Pending tabs grouped into threads by short graph paths that avoid hubs, with the chain that links each thread. |
 | `loops [--kind …] [--nudges] [--all]` / `remind TARGET "text" [--when tomorrow]` | Open loops with their graph context; what would be notified now; schedule a reminder by hand. |
