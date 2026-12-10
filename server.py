@@ -193,7 +193,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0) -> None:
     _State.db, _State.sync_every = db, sync_every
-    httpd = HTTPServer(("127.0.0.1", port), Handler)
+    class _Quiet(HTTPServer):
+        def handle_error(self, request, client_address):   # a closed popup / reloaded extension aborts requests: not an error
+            if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                return
+            super().handle_error(request, client_address)
+
+    httpd = _Quiet(("127.0.0.1", port), Handler)
     if sync_every:
         import threading
         threading.Thread(target=_sync_loop, name="organ-sync", daemon=True).start()
