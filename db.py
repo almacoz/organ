@@ -1306,6 +1306,26 @@ class Graph:
         "gmail whatsapp amazon netflix mercadolibre aliexpress").split())
     _RESUME_MAX_SESSIONS = 12     # a word in more sessions than this is a habit or a site, not a topic you can pick up
 
+    def _left_off_after_search(self, terms: list[str]) -> list[dict]:
+        """Where the most recent search of a topic led: its results page was followed by these pages (up to 3 hops).
+
+        A browsing session can last days, so its last page says little about a topic; the path that followed the
+        topic's own last search does."""
+        best: tuple[str, list[dict]] = ("", [])
+        for term in terms[:8]:
+            try:
+                found = self.find_searches(term, limit=3).get("searches", [])
+            except Exception:
+                continue
+            for s in found:
+                if s["term"] not in terms or not s.get("led_to"):
+                    continue
+                path = max(s["led_to"], key=lambda x: x.get("last_hop_at", ""))["pages"]
+                path = [p for p in path if not loops._SEARCH_PAGE.search(p.get("url", ""))]
+                if path and s["searched_at"] > best[0]:
+                    best = (s["searched_at"], [{"title": p["title"], "url": p["url"]} for p in path])
+        return best[1]
+
     def resume_candidates(self, days: int = 45, limit: int = 4, now: float | None = None, lang: str = "en") -> dict:
         """Topics the user worked on over one or more sessions and then left for a day or more, ranked.
 
@@ -1323,7 +1343,8 @@ class Graph:
         sessions = self.timeline(start=f"{days}d", end="now", limit=1000).get("sessions", [])
 
         def words(text: str) -> set[str]:
-            return {w for w in re.findall(r"[^\W_]{4,}", text.lower()) if w not in self._RESUME_STOP}
+            text = re.sub(r"https?://\S+|www\.\S+", " ", text.lower())      # a pasted URL is not a topic
+            return {w for w in re.findall(r"[^\W\d_]{4,}", text) if w not in self._RESUME_STOP}   # letters only: no years or ids
 
         by_word: dict[str, dict[int, set[str]]] = {}                 # word -> {session index -> its searches with it}
         for i, s in enumerate(sessions):
@@ -1366,6 +1387,7 @@ class Graph:
             ranked.append((score, idx, {
                 "topic": min(t["terms"], key=lambda x: (len(x), x)),   # the shortest phrasing is usually the most general
                 "searches": sorted(t["terms"], key=len)[:4],
+                "_terms": sorted(t["terms"]),
                 "working_days": len(active_days),
                 "sessions": len(ss),
                 "pages_visited": n_pages,
@@ -1389,6 +1411,11 @@ class Graph:
             if len(out) >= max(1, min(int(limit), 10)):
                 break
         for c in out:
+            terms = c.pop("_terms")
+            stop = self._left_off_after_search(terms)
+            if stop:
+                c["left_off_at"] = {"title": stop[-1]["title"], "url": stop[-1]["url"]}
+                c["last_pages"] = stop[-3:]
             n = c["working_days"]
             days_txt = f"{n} día" + ("s" if n != 1 else "") if lang == "es" else f"{n} day" + ("s" if n != 1 else "")
             c["summary"] = loops.msg("resume_item", lang, topic=c["topic"], days=days_txt, idle=c["idle"],
