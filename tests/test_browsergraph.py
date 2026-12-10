@@ -919,7 +919,7 @@ def test_bridge_returns_json_error_instead_of_dropping_the_connection(writable, 
         c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
         c.request("POST", "/tabs", body=b'{"tabs": []}', headers={"X-BrowserGraph": "1", "Content-Type": "application/json"})
         r = c.getresponse()
-        assert r.status == 500 and b"boom" in r.read()
+        assert r.status == 500 and b"internal error" in r.read()
     finally:
         httpd.shutdown()
 
@@ -1076,3 +1076,13 @@ def test_extension_profile_matches_chrome_profile_via_graph(tmp_path):
         # Timeline explicitly labels its source as browsing_history.
         tl = g.timeline(start=db.iso(now - 60), end=db.iso(now + 120), profile="Oblea")
         assert tl["source"] == "browsing_history"
+
+
+def test_save_tabs_skips_blocked_domains_and_does_not_close_them(writable):
+    """The shield also covers saved tabs: a password manager or bank tab is never stored, and stays open."""
+    with open_graph(writable) as g:
+        res = g.save_tabs([{"url": "https://paypal.com/myaccount/summary", "title": "PayPal: summary"},
+                           {"url": "https://example.com/article", "title": "An article"}], close=True)
+        assert res["blocked"] == 1 and res["saved"] == ["https://example.com/article"]
+        stored = g.run("MATCH (t:Tab) RETURN t.url AS u")
+        assert [r["u"] for r in stored] == ["https://example.com/article"]

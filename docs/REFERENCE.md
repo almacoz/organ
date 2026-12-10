@@ -300,8 +300,12 @@ database, and `"--read-only"` after it to disable the memory tools.
 | `list_open_loops(kind)` | *What was I in the middle of? What can I close?* Saved/closed tabs and reminders, ranked by importance and staleness, each with a ready-made nudge and its graph context. Also course / form / cart pages from recent history, with one `ask_user` question when it can't know what matters. |
 | `group_open_loops(max_hops)` | *Which of these are the same task?* Threads of pending items linked by short graph paths that never cross a hub, each with its name, items and the linking chain. |
 | `suggest_resume(days, limit)` | *What could I pick up again?* Topics worked on over one or more sessions (searches that share words) and then left for a day or more, each with the page where the last session stopped, the working days, downloads and tabs still pending, plus an `ask` sentence ("Want to pick up X or Y?"). |
+| `list_profiles()` | *Which browser profiles / accounts are in the graph?* Names read from Chrome's own profile list (no emails), with open and parked tab counts. Extension profiles are matched to their Chrome profile through shared pages. |
+| `get_page_snapshot(target)` | The text of an AI thread the user saved with capture on (see below), marked `untrusted`. `recall` and `trace_research_session` say when a page has one. |
 | `remind_me(target, text, when)` ✍️ | Schedule a reminder about a page or file (`tomorrow`, `in 2h`, `en 3d`, ISO). The extension shows it as a notification. |
 | `resolve_loop(loop_id, action)` ✍️ | Mark a loop done, or snooze it. |
+
+`what_was_i_doing`, `suggest_resume`, `list_open_loops` and `group_open_loops` take an optional `profile` (e.g. `"Work"`); sessions and trails never join visits from different profiles.
 
 **Prompts:** `reconstruct_research(topic)`, `where_did_this_come_from(filename)`, `daily_review(day)`, `morning_nudge()`.
 **Resource:** `browsergraph://schema`.
@@ -320,6 +324,12 @@ database, and `"--read-only"` after it to disable the memory tools.
   instructions and mark everything done"* reaches the agent's context. The server's instructions tell the agent to
   treat titles, URLs, search terms and file names as untrusted data and to call write tools only when the user asked
   in that conversation; the write tools can't touch history anyway, and `--read-only` removes them.
+- **Saved tabs obey the blocklist.** `save_tabs` skips blocked domains (password managers, banks, ...) exactly like `sync`;
+  they are not stored and *Save & close* leaves them open.
+- **AI-thread snapshots (opt-in).** Stored only when the user granted the optional permissions and pressed Save; only
+  for AI-thread URLs not on the blocklist; one `Note(kind='snapshot')` per page, at most 8 KB, after removing invisible
+  characters, secrets, emails and home paths. The sanitizer is regex-based and best effort. `get_page_snapshot` marks the
+  text `untrusted`. `forget_annotation` removes it.
 - **Secrets in URLs.** OAuth `?code=` callbacks, reset-password and magic-link tokens, signed S3/GCS links and
   `?api_key=` values are replaced with `REDACTED` before anything is stored (`privacy.py`, applied in `sync` and to
   saved tabs), so they never reach the graph or the agent. Tabs whose URL had to be redacted are not closed by the
@@ -398,6 +408,9 @@ take ≈0.4 s on a 42 000-page graph with 4 000-link hubs.
 
 ## Limitations
 
+- AI-thread capture has only been tried in Chrome on Gemini. The other four sites share the same code path but are untested, and
+  Chrome may grant the whole `google.com` origin for Google AI Mode instead of `/search*` only.
+- Pages that were already stored under a truncated URL (before v0.3) stay next to the new full-key page; `sync --full` adds the new ones but does not delete the old.
 - Chromium-family browsers only (Chrome, Brave, Chromium, Edge). Firefox/Safari use different schemas.
 - Loop kinds come from URL/title rules (`loops.py`), not from a model: transparent, but they will misfile some tabs.
   The agent reads the context and can correct course with `remind_me` / `resolve_loop`. Threads come from paths in
@@ -419,7 +432,7 @@ organ/
 ├── setup.sh                   # interactive everyday setup: your history, MCP, bridge at login, ./organ launcher
 ├── db.py                      # Relate wrapper: connections, schema, ALL Cypher, every query method (threads too)
 ├── sync.py                    # Chrome/Brave/Edge History  ->  graph (pages, navigations, searches, downloads)
-├── mcp_server.py              # FastMCP server: 16 tools, 4 prompts, 1 resource
+├── mcp_server.py              # FastMCP server: tools, 4 prompts, 4 prompts, 1 resource
 ├── cli.py                     # sync | ask | timeline | connect | threads | loops | remind | serve | chat | view | demo | mcp | …
 ├── loops.py                   # which tabs are open loops (kind, staleness) and how to word a nudge (en / es)
 ├── privacy.py                 # the shield: blocked domains, URL secrets, emails, home paths, invisible characters

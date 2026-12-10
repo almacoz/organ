@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(exc)})
         except Exception as exc:        # never drop the connection: the extension would report "bridge off"
             _State.log(f"{method} {path} failed: {exc!r}")
-            return self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+            return self._send(500, {"error": "internal error, see the bridge log"})
 
 
 def serve(db: str | None = None, port: int = DEFAULT_PORT, sync_every: float = 0) -> None:

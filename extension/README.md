@@ -37,3 +37,5 @@ Google AI Mode (`google.com/search*`), ChatGPT, Claude, Gemini and Perplexity. W
 the bridge removes secrets / emails / home paths, keeps at most 8 KB, and stores it as a note about the page, so
 `recall`, `trace_research_session` and `get_page_snapshot` can answer even after the link expired. A thread whose
 text could not be saved stays open when you close everything. Turn the checkbox off to revoke the access.
+
+Status: verified in Chrome on Gemini. The other sites use the same code but have not been tried yet. Tabs on a blocked domain (banks, password managers) are never saved or closed.

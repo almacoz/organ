@@ -67,6 +67,7 @@ flowchart LR
 | 🧵 **The graph finds the real tasks** | 7 pending tabs, but paths in the graph show **2 threads + 2 loose ends**. Close a whole thread at once. |
 | 🕸️ **Context, connected** | Every tab stays linked to the search that led to it, the pages after it and the files you downloaded: `Search → Page → Page → File`. |
 | ↩️ **Pick up where you left off** | Come back after days and the agent offers *"pick up «types of machine learning» or «english lessons»?"*, then rebuilds the trail by session: search → pages → downloads, with your notes and the tabs still pending. |
+| 👤 **One graph per Chrome profile** | Work and personal accounts never mix in sessions, saved tabs or resume suggestions. Ask the agent for `profile="Work"`. |
 | 🧠 **Memory on the nodes** | The agent writes notes, tags and reminders *onto* the pages and files they're about. Your history stays read-only. |
 | 🔒 **Local, with a shield** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets first. |
 
@@ -167,6 +168,14 @@ domains (password managers, banks, `localhost`) never enter the graph; OAuth cod
 `REDACTED`; emails become `[REDACTED_EMAIL]`; invisible prompt-injection characters are stripped. Agents get
 **read-only** Relate connections, and the write tools can only touch notes, tags, projects and reminders.
 Details: [reference](docs/REFERENCE.md#3-local-by-design-with-a-shield-for-cloud-agents).
+
+Two things worth knowing:
+- **Blocked domains also apply to saved tabs.** A password manager or bank tab is neither stored nor closed by *Save & close*.
+- **AI-thread snapshots are opt-in and best effort.** Off by default. If you turn on the extension's checkbox, pressing
+  *Save* copies the visible text of an AI thread (Google AI Mode, ChatGPT, Claude, Gemini, Perplexity) so an agent can
+  answer after the link expires. It is stored locally, cut to 8 KB, and stripped of secrets, emails and home paths with
+  regular expressions, which cannot catch every kind of personal data. Agents can read it with `get_page_snapshot`;
+  `forget_annotation` removes it. Only tested on Gemini so far.
 
 ---
 

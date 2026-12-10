@@ -1936,15 +1936,21 @@ class Graph:
 
         A URL longer than Relate's index allows is stored under a shortened key (urlkey.shorten_url) with the
         exact URL in Tab.full_url; only tabs whose exact URL is stored may be closed. With capture=True
-        (the user pressed Save in the extension) a tab may carry `snapshot: {text}`, kept only for AI threads."""
+        (the user pressed Save in the extension) a tab may carry `snapshot: {text}`, kept only for AI threads.
+
+        Tabs on a blocked domain (privacy.py: password managers, banks, ...) are neither stored nor closed."""
         now = int(time.time() if now is None else now)
         prof = (profile or "").strip()
-        rows, skipped, seen, snaps = [], 0, set(), []
+        rows, skipped, blocked, seen, snaps = [], 0, 0, set(), []
         for t in tabs:
             raw = str(t.get("url") or "")
             full = loops.normalize_url(raw)
             if not loops.is_trackable(full):
                 skipped += 1
+                continue
+            if is_blocked_url(full):            # same shield as `sync`: password managers, banks... are never stored
+                skipped += 1
+                blocked += 1
                 continue
             url = urlkey.shorten_url(full)
             if url in seen:
@@ -1975,7 +1981,7 @@ class Graph:
         else:
             saved = [r["url"] for r in rows if r["url"] in got]
         return {"saved": saved, "saved_count": len(rows) if close else len(saved), "parked_count": len(closable),
-                "skipped": skipped, "closed_by_hand": int(gone[0]["n"]) if gone else 0,
+                "skipped": skipped, "blocked": blocked, "closed_by_hand": int(gone[0]["n"]) if gone else 0,
                 "parked": bool(close), "snapshots": captured}
 
     def _save_snapshots(self, items: Sequence[tuple[dict, dict]], now: int) -> list[str]:
