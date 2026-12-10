@@ -144,7 +144,7 @@ def test_find_searches_reaches_download(demo):
 def test_timeline_groups_sessions(demo):
     with open_graph(demo, read_only=True) as g:
         res = g.timeline("7d", "now")
-    assert res["sessions_found"] == 8
+    assert res["sessions_found"] == 10   # the 8 original sessions + the last two evenings of the learning topics
     terms = [t for s in res["sessions"] for t in s["searched_for"]]
     assert "relate cypher shortestpath" in terms
     files = [d["filename"] for s in res["sessions"] for d in s["downloads"]]
@@ -237,8 +237,8 @@ def test_export_stories_are_sessions(demo):
         d = g.export_graph()
     story_of = {n["id"]: n["story"] for n in d["nodes"]}
     assert all(story_of[e["source"]] == story_of[e["target"]] for e in d["edges"])
-    # 9 recent sessions + the 40-day-old visit of the same Relate pages, kept apart
-    assert d["sessions_shown"] == 10 == len(set(story_of.values()))
+    # 15 recent sessions (6 of them the two learning topics) + the 40-day-old visit of the same Relate pages, kept apart
+    assert d["sessions_shown"] == 16 == len(set(story_of.values()))
     assert any(n["title"].startswith('🔍 "') for n in d["nodes"])
 
 
@@ -545,6 +545,7 @@ def test_ollama_agent_tool_loop(writable, tmp_path):
         "find_connection": {"a": "invoice-8841.pdf", "b": "mail"},
         "list_open_loops": {},
         "group_open_loops": {},
+        "suggest_resume": {},
         "get_top_connected_domains": {},
         "annotate": {"target": "invoice-8841.pdf", "note": "checked"},
         "recall": {"query": "checked"},
@@ -774,3 +775,26 @@ def test_pinned_tabs_searches_and_logins_are_not_pending(writable):
         nudged = {n.get("url") for n in g.due_nudges(now=now, mark=False, max_items=10)}
     assert pending == {"https://www.linkedin.com/jobs/view/42", "https://www.youtube.com/watch?v=gr4ph-db"}
     assert "https://neo4j.com/" not in nudged and "https://www.google.com/search?q=partes" not in nudged
+
+
+def test_resume_candidates_group_sessions_by_topic_and_say_where_it_stopped(demo, writable):
+    """Searches that share words form one topic; a topic worked on over several days and left for a day or more is offered."""
+    with open_graph(demo, read_only=True) as g:
+        res = g.resume_candidates(limit=6)
+        es = g.resume_candidates(limit=2, lang="es")
+    by = {c["topic"]: c for c in res["candidates"]}
+    ml, en = by["types of machine learning"], by["english lessons"]
+    assert ml["working_days"] == en["working_days"] == 3 and ml["sessions"] == 3
+    assert ml["left_off_at"]["title"].startswith("Part 2: Kinds of RL Algorithms")
+    assert en["left_off_at"]["title"] == "Unit 12 - BBC Learning English"
+    assert [p["title"] for p in en["last_pages"]][-1] == "Unit 12 - BBC Learning English"   # search pages never count as "where it stopped"
+    assert res["ask"].startswith("Want to pick up «")
+    # one-off looks (a single short session) are not offered; the single deep session about HNSW is
+    assert "relate cypher shortestpath" not in by and "etb" not in by
+    # a saved tab counts as pending for a topic only when it shares 2+ words with it
+    with open_graph(writable) as g:
+        g.save_tabs([{"url": "https://stackoverflow.com/q/1", "title": "Python SQLite: database is locked"},
+                     {"url": "https://example.com/graphs", "title": "Graph databases in 10 minutes"}])
+        got = {c["topic"]: c for c in g.resume_candidates(limit=6)["candidates"]}
+    assert [p["title"] for p in got["sqlite database is locked python"]["pending_tabs"]] == ["Python SQLite: database is locked"]
+    assert es["ask"].startswith("¿Quieres retomar «") and "días" in es["candidates"][0]["summary"]

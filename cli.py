@@ -209,6 +209,23 @@ def cmd_threads(args: argparse.Namespace) -> int:
     return _with_graph(run, args.db)
 
 
+def cmd_resume(args: argparse.Namespace) -> int:
+    def run(g):
+        res = g.resume_candidates(days=args.days, limit=args.limit)
+        if args.json:
+            _dump(res)
+            return 0
+        print(res["ask"] + "\n")
+        for c in res["candidates"]:
+            print("↩️ " + c["summary"])
+            for p in c["last_pages"]:
+                print(f"     · {p['title'][:80]}")
+            for t in c["pending_tabs"]:
+                print(f"     ⏳ pending tab: {t['title'][:70]}")
+        return 0
+    return _with_graph(run, args.db)
+
+
 def cmd_remind(args: argparse.Namespace) -> int:
     try:
         with open_graph(args.db) as g:
@@ -667,6 +684,12 @@ def build_parser() -> argparse.ArgumentParser:
     th.add_argument("--limit", type=int, default=30)
     th.add_argument("--json", action="store_true")
     th.set_defaults(func=cmd_threads)
+
+    rs = sub.add_parser("resume", help="topics you worked on and left for a day or more, and where you stopped")
+    rs.add_argument("--days", type=int, default=45)
+    rs.add_argument("--limit", type=int, default=4)
+    rs.add_argument("--json", action="store_true")
+    rs.set_defaults(func=cmd_resume)
 
     rm = sub.add_parser("remind", help="schedule a reminder about a page or file")
     rm.add_argument("target", help="URL or file name")

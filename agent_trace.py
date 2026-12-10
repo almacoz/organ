@@ -189,6 +189,11 @@ def summarize(tool: str, result: dict[str, Any], lang: str = "en") -> tuple[list
             keys.extend(x["url"] for x in t["items"])
             if t.get("via") and t["via"].get("key"):
                 keys.append(t["via"]["key"])
+    elif tool == "suggest_resume":
+        lines.append(result.get("ask", ""))
+        for c in result.get("candidates", [])[:3]:
+            lines.append("↩️ " + c["summary"])
+            keys.extend(p["url"] for p in c.get("last_pages", []))
     elif tool == "remind_me":
         sv = result.get("saved", {})
         if sv:
@@ -275,6 +280,12 @@ def load_recorded(path: str | Path) -> dict[str, Any]:
 #: (question in English, same question in Spanish, tool, args). Text the agent WRITES (notes, reminders)
 #: is in English: it becomes data in the graph, shown as-is in both languages.
 DEMO_SCRIPT: list[tuple[str, str, str, dict[str, Any]]] = [
+    ("Hi, I'm back after a few days. What could I pick up again?",
+     "Hola, vuelvo después de unos días. ¿Qué podría retomar?",
+     "suggest_resume", {"days": 45, "limit": 3}),
+    ("Let's continue with my English lessons. Where did I leave off?",
+     "Sigamos con mis clases de inglés. ¿Dónde me quedé?",
+     "find_searches", {"keyword": "english", "limit": 5}),
     ("I closed all my tabs with the extension. What did I leave pending?",
      "Cerré todas mis pestañas con la extensión. ¿Qué dejé pendiente?",
      "list_open_loops", {"limit": 8}),
@@ -354,6 +365,7 @@ def run_demo_script(open_graph: Callable, db_path: str | Path) -> dict[str, Any]
         "run_cypher": lambda g, a: g.run_read_only(a["query"], a.get("params", {}), limit=a.get("limit", 100)),
         "list_open_loops": lambda g, a: g.open_loops(kind=a.get("kind", ""), limit=a.get("limit", 20)),
         "group_open_loops": lambda g, a: g.loop_threads(max_hops=a.get("max_hops", 4), limit=a.get("limit", 30)),
+        "suggest_resume": lambda g, a: g.resume_candidates(days=a.get("days", 45), limit=a.get("limit", 4)),
         "remind_me": lambda g, a: g.remind(a["target"], a["text"], a.get("when", "tomorrow")),
         "resolve_loop": lambda g, a: g.resolve_loop(a["loop_id"], a.get("action", "done"), a.get("days", 1)),
     }

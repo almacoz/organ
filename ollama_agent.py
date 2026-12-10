@@ -165,6 +165,16 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "suggest_resume",
+            "description": "Topics the user worked on and then left for a day or more, with where the last session "
+                           "stopped. Use for 'what could I pick up?', 'what was I in the middle of?', 'continue'. "
+                           "Then offer the topics by name and, once they choose, call find_searches or trace_research_session.",
+            "parameters": {"type": "object", "properties": {"days": {"type": "integer", "default": 45}}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_top_connected_domains",
             "description": "Rank domains that act as research bridges or download gateways.",
             "parameters": {
@@ -334,6 +344,8 @@ def execute_tool(
                                           lang=lang)
                 elif name == "group_open_loops":
                     result = g.loop_threads(max_hops=_clamp(args.get("max_hops"), 1, 6, 4), lang=lang)
+                elif name == "suggest_resume":
+                    result = g.resume_candidates(days=_clamp(args.get("days"), 2, 120, 45), lang=lang)
                 elif name == "get_top_connected_domains":
                     result = g.top_connected_domains(limit=_clamp(args.get("limit"), 1, 30, 10))
                 elif name == "recall":
@@ -647,6 +659,12 @@ def _compact_for_llm(tool_name: str, data: dict[str, Any], max_chars: int = 3600
                 ],
             })
         compact = {"window": data.get("window"), "sessions": sessions}
+    elif tool_name == "suggest_resume":
+        compact = {"ask": data.get("ask"),
+                   "candidates": [{"topic": c["topic"], "working_days": c["working_days"], "idle": c["idle"],
+                                   "left_off_at": c["left_off_at"]["title"][:70],
+                                   "pending_tabs": [p["title"][:50] for p in c.get("pending_tabs", [])]}
+                                  for c in (data.get("candidates") or [])[:5]]}
     elif tool_name == "group_open_loops":
         compact = {"summary": data.get("summary"),
                    "threads": [{"name": t["name"], "items": [x["title"][:60] for x in t["items"]],

@@ -321,6 +321,25 @@ def group_open_loops(kind: str = "", max_hops: int = 4, limit: int = 30) -> dict
         return g.loop_threads(kind=kind, max_hops=_clamp(max_hops, 1, 6), limit=_clamp(limit, 2, 60))
 
 
+@mcp.tool(annotations=_READ_ONLY)
+def suggest_resume(days: int = 45, limit: int = 4) -> dict[str, Any]:
+    """What could the user PICK UP again? Topics they worked on (one or more sessions, searches that share
+    words) and then left for a day or more, each with the page where the last session stopped, the days they
+    worked on it, downloads and tabs still pending. Use it when the user comes back after a pause, says hi, asks
+    "what was I in the middle of?" or "what should I continue?". Offer the topics by name using `ask`
+    ("Want to pick up X or Y?"). When they choose one, call `find_searches` (every search on it, with where each led, across days)
+    and/or `trace_research_session` (the path through one page, with their notes) using words of that topic, and
+    say where they left off. Do not claim to know
+    what they discarded or what convinced them: the graph only records where they went.
+
+    Args:
+        days: how far back to look (2-120, default 45).
+        limit: max topics (1-10).
+    """
+    with open_graph(read_only=True) as g:
+        return g.resume_candidates(days=_clamp(days, 2, 120), limit=_clamp(limit, 1, 10))
+
+
 # --------------------------------------------------------------------------- #
 # Write tools (agent memory layer only) - hidden with --read-only
 # --------------------------------------------------------------------------- #

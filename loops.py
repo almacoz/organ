@@ -263,6 +263,11 @@ _TEMPLATES = {
         "digest_title": "📌 {n} things pending",
         "digest": "{summary}. Open the list to decide what to do with them.",
         "threads_summary": "{n} pending items, but the graph links them into {t} threads + {s} standalone",
+        "resume_item": "«{topic}»: worked on it {days}, last time {idle} ago. You left off at «{where}».",
+        "resume_ask_one": "Want to pick up «{a}»?",
+        "resume_ask_two": "Want to pick up «{a}» or «{b}»?",
+        "resume_ask_many": "Want to pick up «{a}», «{b}» or «{c}»?",
+        "resume_none": "Nothing to pick up: no topic you worked on and then left for a day or more.",
     },
     "es": {
         "course": "No te olvides de «{title}»: no lo tocas hace {age}.",
@@ -279,6 +284,11 @@ _TEMPLATES = {
         "digest_title": "📌 {n} pendientes",
         "digest": "{summary}. Abre la lista para decidir qué hacer con ellos.",
         "threads_summary": "{n} pendientes, pero el grafo los une en {t} hilos + {s} sueltos",
+        "resume_item": "«{topic}»: trabajaste en ello {days}, la última vez hace {idle}. Te quedaste en «{where}».",
+        "resume_ask_one": "¿Quieres retomar «{a}»?",
+        "resume_ask_two": "¿Quieres retomar «{a}» o «{b}»?",
+        "resume_ask_many": "¿Quieres retomar «{a}», «{b}» o «{c}»?",
+        "resume_none": "Nada que retomar: ningún tema en el que trabajaras y lo dejaras un día o más.",
     },
 }
 

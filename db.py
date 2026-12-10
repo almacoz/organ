@@ -1289,6 +1289,7 @@ class Graph:
                 "downloads": s["downloads"],
                 "summary": summary,
                 "pages": pages[:12],
+                "last_pages": pages[-4:],
             })
         return {
             "from": iso(start_ts), "to": iso(end_ts),
@@ -1296,6 +1297,96 @@ class Graph:
             **({"note": f"Window has more than {max_rows} navigations; narrow it for full detail."}
                if len(navs) >= max_rows else {}),
         }
+
+    # -- pick up where you left off ------------------------------------------- #
+    _RESUME_STOP = frozenset((
+        "the and for with from that this what when where which how why best free online tutorial guide learning learn "
+        "para con los las que como cómo por del una unos unas sobre desde tutorial gratis mejor mejores "
+        "google search buscar near with without into your you not").split())
+
+    def resume_candidates(self, days: int = 45, limit: int = 4, now: float | None = None, lang: str = "en") -> dict:
+        """Topics the user worked on over one or more sessions and then left for a day or more, ranked.
+
+        A topic groups the sessions whose searches share a meaningful word ("types of machine learning",
+        "supervised vs unsupervised machine learning"). Each candidate says where the last session stopped, so an
+        agent can ask "want to pick up X or Y?" and then call `trace_research_session` for the one they pick.
+        """
+        import re
+        from datetime import datetime
+        now = time.time() if now is None else now
+        lang = loops.lang_of(lang)
+        days = max(2, min(int(days), 120))
+        sessions = self.timeline(start=f"{days}d", end="now", limit=1000).get("sessions", [])
+
+        def words(term: str) -> set[str]:
+            return {w for w in re.findall(r"[^\W_]{4,}", term.lower()) if w not in self._RESUME_STOP}
+
+        topics: list[dict] = []
+        for s in sessions:
+            for term in s.get("searched_for", []):
+                ws = words(term)
+                if not ws:
+                    continue
+                hits = [t for t in topics if t["words"] & ws]
+                if hits:
+                    topic = hits[0]
+                    for other in hits[1:]:                       # a term bridging two topics merges them
+                        topic["words"] |= other["words"]; topic["terms"] += other["terms"]
+                        topic["sessions"] += other["sessions"]; topics.remove(other)
+                else:
+                    topic = {"words": set(), "terms": [], "sessions": []}
+                    topics.append(topic)
+                topic["words"] |= ws
+                if term not in topic["terms"]:
+                    topic["terms"].append(term)
+                if all(x["start"] != s["start"] for x in topic["sessions"]):
+                    topic["sessions"].append(s)
+
+        pending = None
+        out: list[dict] = []
+        for t in topics:
+            ss = sorted(t["sessions"], key=lambda x: x["start"])
+            last = ss[-1]
+            idle = (now - datetime.fromisoformat(last["end"]).timestamp()) / 86_400
+            active_days = sorted({x["start"][:10] for x in ss})
+            if idle < 1 or (len(active_days) < 2 and last["pages_visited"] < 5):
+                continue                                         # still on it, or a one-off look
+            content = [p for p in last.get("last_pages", []) if not loops._SEARCH_PAGE.search(p.get("url", ""))]
+            where = (content[-1] if content else (last.get("pages") or [{}])[-1])
+            if pending is None:
+                pending = self.open_loops(limit=100, now=now, lang=lang).get("loops", [])
+            related = [{"title": l["title"], "idle": l["idle"]} for l in pending
+                       if len(t["words"] & words(f"{l['title']} {l['url']}")) >= min(2, len(t["words"]))][:3]
+            n_pages = sum(x["pages_visited"] for x in ss)
+            out.append({
+                "topic": min(t["terms"], key=len),            # the shortest phrasing is usually the most general
+                "searches": t["terms"][:4],
+                "working_days": len(active_days),
+                "sessions": len(ss),
+                "pages_visited": n_pages,
+                "first_worked_on": ss[0]["start"], "last_worked_on": last["end"],
+                "idle_days": round(idle, 1),
+                "idle": loops.human_age(idle * 86_400, lang),
+                "left_off_at": {"title": where.get("title", ""), "url": where.get("url", "")},
+                "last_pages": [{"title": p["title"], "url": p["url"]} for p in content[-3:]],
+                "downloads": [d["filename"] for x in ss for d in x.get("downloads", [])][-3:],
+                "pending_tabs": related,
+                "_score": len(active_days) * 3 + min(n_pages, 30) / 6 + (len(related) and 1) - min(idle, 30) / 15,
+            })
+        out.sort(key=lambda c: -c["_score"])
+        out = out[:max(1, min(int(limit), 10))]
+        for c in out:
+            c.pop("_score", None)
+            c["summary"] = loops.msg("resume_item", lang, topic=c["topic"], days=(f"{c['working_days']} day" + ("s" if c["working_days"] != 1 else "")) if lang == "en"
+                                     else (f"{c['working_days']} día" + ("s" if c["working_days"] != 1 else "")),
+                                     idle=c["idle"],
+                                     where=c["left_off_at"]["title"][:70] or "…")
+        names = [c["topic"] for c in out[:3]]
+        key = {0: None, 1: "resume_ask_one", 2: "resume_ask_two"}.get(len(names), "resume_ask_many")
+        ask = loops.msg(key, lang, **dict(zip("abc", names))) if key else loops.msg("resume_none", lang)
+        return {"candidates": out, "ask": ask,
+                "how": "searches grouped by shared words across browsing sessions; idle >= 1 day; "
+                       "worked on 2+ days or 5+ pages in one session"}
 
     # -- connections ----------------------------------------------------------- #
     def resolve(self, text: str, kinds: Sequence[str] = ("Page", "File", "Search"), limit: int = 5) -> list[dict]:

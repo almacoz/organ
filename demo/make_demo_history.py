@@ -185,6 +185,36 @@ def scenario(b: Builder, now: float) -> None:
                  "Neo4j Certified Professional – Módulo 3 | GraphAcademy", t + 400, frm=ga)
     b.visit("https://www.youtube.com/watch?v=gr4ph-db", "Graph databases in 10 minutes - YouTube", t + 900, frm=m3)
 
+    # --- a topic picked up over several days, then left: types of machine learning ----------------
+    t = now - 12 * day + 9 * 3600
+    q1 = b.search("types of machine learning", t)
+    m1 = b.visit("https://www.ibm.com/think/topics/machine-learning-types", "Machine learning types | IBM", t + 25, frm=q1)
+    m2 = b.visit("https://developers.google.com/machine-learning/intro-to-ml/what-is-ml", "What is machine learning? | Google for Developers", t + 400, frm=m1)
+    t = now - 8 * day + 20 * 3600
+    q2 = b.search("supervised vs unsupervised machine learning", t)
+    m3 = b.visit("https://scikit-learn.org/stable/supervised_learning.html", "1. Supervised learning — scikit-learn", t + 30, frm=q2)
+    b.visit("https://scikit-learn.org/stable/modules/clustering.html", "2.3. Clustering — scikit-learn", t + 500, frm=m3)
+    t = now - 5 * day + 19 * 3600
+    q3 = b.search("reinforcement learning machine learning explained", t)
+    m4 = b.visit("https://en.wikipedia.org/wiki/Reinforcement_learning", "Reinforcement learning - Wikipedia", t + 20, frm=q3)
+    m5 = b.visit("https://spinningup.openai.com/en/latest/spinningup/rl_intro.html", "Part 1: Key Concepts in RL — Spinning Up", t + 300, frm=m4)
+    b.visit("https://spinningup.openai.com/en/latest/spinningup/rl_intro2.html", "Part 2: Kinds of RL Algorithms — Spinning Up", t + 900, frm=m5)
+
+    # --- English lessons, three evenings, the last one a week ago ---------------------------------
+    t = now - 14 * day + 21 * 3600
+    e1 = b.search("english lessons", t)
+    e2 = b.visit("https://www.bbc.co.uk/learningenglish/english/features/6-minute-english", "6 Minute English - BBC Learning English", t + 30, frm=e1)
+    b.visit("https://www.bbc.co.uk/learningenglish/english/course/lower-intermediate", "Lower intermediate - BBC Learning English", t + 600, frm=e2)
+    t = now - 10 * day + 21 * 3600
+    e3 = b.search("english grammar past perfect exercises", t)
+    e4 = b.visit("https://www.perfect-english-grammar.com/past-perfect-exercise-1.html", "Past perfect exercise 1 - Perfect English Grammar", t + 20, frm=e3)
+    b.visit("https://www.perfect-english-grammar.com/past-perfect-exercise-2.html", "Past perfect exercise 2 - Perfect English Grammar", t + 700, frm=e4)
+    t = now - 7 * day + 21 * 3600
+    e5 = b.search("english phrasal verbs list", t)
+    e6 = b.visit("https://www.englishclub.com/ref/Phrasal_Verbs/", "Phrasal verbs list - EnglishClub", t + 25, frm=e5)
+    e7 = b.visit("https://www.englishclub.com/ref/Phrasal_Verbs/T/", "Phrasal verbs starting with T - EnglishClub", t + 500, frm=e6)
+    b.visit("https://www.bbc.co.uk/learningenglish/english/course/lower-intermediate/unit-12", "Unit 12 - BBC Learning English", t + 1200, frm=e7)
+
     # --- chrome:// and file:// pages must be ignored ----------------------------------------------
     b.visit("chrome://settings/", "Settings", now - 100, transition=TYPED)
 

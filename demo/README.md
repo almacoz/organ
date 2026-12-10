@@ -17,7 +17,7 @@ python cli.py demo            # regenerates demo_History, demo.rl and index.html
 
 ## What the agent replay is (and isn't)
 
-The 14 questions are a script (`DEMO_SCRIPT` in `agent_trace.py`). Every **result** is real: `cli.py demo` runs each
+The 16 questions are a script (`DEMO_SCRIPT` in `agent_trace.py`). Every **result** is real: `cli.py demo` runs each
 question through the same functions the MCP tools call, against `demo.rl`, and the viewer lights up the cards each
 tool returned. Steps 1–4 are the open-loops flow:
 - `list_open_loops`;

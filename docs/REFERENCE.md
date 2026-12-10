@@ -299,6 +299,7 @@ database, and `"--read-only"` after it to disable the memory tools.
 | `forget_annotation(...)` ✍️ | Remove a note, tag or project. Never touches history. |
 | `list_open_loops(kind)` | *What was I in the middle of? What can I close?* Saved/closed tabs and reminders, ranked by importance and staleness, each with a ready-made nudge and its graph context. Also course / form / cart pages from recent history, with one `ask_user` question when it can't know what matters. |
 | `group_open_loops(max_hops)` | *Which of these are the same task?* Threads of pending items linked by short graph paths that never cross a hub, each with its name, items and the linking chain. |
+| `suggest_resume(days, limit)` | *What could I pick up again?* Topics worked on over one or more sessions (searches that share words) and then left for a day or more, each with the page where the last session stopped, the working days, downloads and tabs still pending, plus an `ask` sentence ("Want to pick up X or Y?"). |
 | `remind_me(target, text, when)` ✍️ | Schedule a reminder about a page or file (`tomorrow`, `in 2h`, `en 3d`, ISO). The extension shows it as a notification. |
 | `resolve_loop(loop_id, action)` ✍️ | Mark a loop done, or snooze it. |
 
@@ -418,7 +419,7 @@ organ/
 ├── setup.sh                   # interactive everyday setup: your history, MCP, bridge at login, ./organ launcher
 ├── db.py                      # Relate wrapper: connections, schema, ALL Cypher, every query method (threads too)
 ├── sync.py                    # Chrome/Brave/Edge History  ->  graph (pages, navigations, searches, downloads)
-├── mcp_server.py              # FastMCP server: 15 tools, 4 prompts, 1 resource
+├── mcp_server.py              # FastMCP server: 16 tools, 4 prompts, 1 resource
 ├── cli.py                     # sync | ask | timeline | connect | threads | loops | remind | serve | chat | view | demo | mcp | …
 ├── loops.py                   # which tabs are open loops (kind, staleness) and how to word a nudge (en / es)
 ├── privacy.py                 # the shield: blocked domains, URL secrets, emails, home paths, invisible characters
