@@ -349,16 +349,29 @@ _TEMPLATE = """<!doctype html>
     background: var(--accent-soft);
     color: var(--accent);
   }
-  button.lang-btn {
+  .lang-seg {
+    display: inline-flex;
+    background: var(--surface-2);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 1px;
+  }
+  .lang-seg button {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    padding: 4px 7px;
+    border-radius: 6px;
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 5px 8px;
-    border-radius: 8px;
-    background: var(--surface-2);
-    color: var(--text);
+    letter-spacing: 0.03em;
+    color: var(--muted);
   }
-  button.lang-btn:hover { background: var(--accent-soft); color: var(--accent); }
+  .lang-seg button.active {
+    background: var(--surface-solid);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
 
   /* Left floating drawer: Stories */
   .drawer-left {
@@ -1111,7 +1124,10 @@ _TEMPLATE = """<!doctype html>
 <div class="island bar-tr">
   <button id="toggle-right" class="icon-btn on" type="button" title="Mostrar u ocultar panel de detalles">◫</button>
   <div class="divider-v"></div>
-  <button id="toggle-lang" class="lang-btn" type="button" title="Cambiar idioma (EN / ES)">EN</button>
+  <div class="lang-seg" role="group" aria-label="Language">
+    <button id="lang-en" type="button" data-set-lang="en">EN</button>
+    <button id="lang-es" type="button" data-set-lang="es">ES</button>
+  </div>
   <button id="toggle-theme" class="icon-btn" type="button" title="Cambiar entre tema claro y oscuro">🌙</button>
 </div>
 
@@ -1201,7 +1217,7 @@ _TEMPLATE = """<!doctype html>
 <script id="graph-data" type="application/json">__GRAPH_JSON__</script>
 <script>
 (() => {
-  // English by default; user can switch EN / ES anytime (saved in localStorage or ?lang=es|en).
+  // English by default; user can switch EN / ES anytime (saved in localStorage + ?lang=en|es).
   const urlLang = new URLSearchParams(location.search).get("lang");
   let savedLang = "";
   try { savedLang = localStorage.getItem("organ_lang") || ""; } catch {}
@@ -1210,18 +1226,17 @@ _TEMPLATE = """<!doctype html>
     : (savedLang === "es" || savedLang === "en" ? savedLang : "en");
   const L = (es, en) => LANG === "es" ? es : en;
   document.documentElement.lang = LANG;
-  const langBtn = document.getElementById("toggle-lang");
-  if (langBtn) {
-    langBtn.textContent = LANG.toUpperCase();
-    langBtn.title = LANG === "en" ? "Switch to Spanish (ES)" : "Cambiar a inglés (EN)";
-    langBtn.addEventListener("click", () => {
-      const next = LANG === "en" ? "es" : "en";
-      try { localStorage.setItem("organ_lang", next); } catch {}
+  document.querySelectorAll("[data-set-lang]").forEach(btn => {
+    const target = btn.getAttribute("data-set-lang");
+    btn.classList.toggle("active", target === LANG);
+    btn.addEventListener("click", () => {
+      if (target === LANG) return;
+      try { localStorage.setItem("organ_lang", target); } catch {}
       const u = new URL(location.href);
-      if (u.searchParams.has("lang")) { u.searchParams.set("lang", next); location.href = u.toString(); }
-      else location.reload();
+      u.searchParams.set("lang", target);
+      location.href = u.toString();
     });
-  }
+  });
   if (LANG === "en") {
     // Static markup is written in Spanish; swap visible text, titles and placeholders for English.
     const EN = {
