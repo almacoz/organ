@@ -208,6 +208,27 @@ User: What had I read about "database is locked"?
   agent_memory: notes ["Fix was enabling WAL"], tags ["sqlite"]
 ```
 
+## Where this goes next: auditing what agents browse
+
+*Roadmap. Not built yet; everything above is.*
+
+Agents now do research on the web for us, and afterwards nobody can answer: which pages did it really visit, in
+what order, and which one made it say that? Organ already stores navigation as a graph, which is the shape that
+question needs.
+
+- **Who browsed.** Mark every visit as `human` or `agent` (by browser profile or by the agent's session), so one
+  graph holds both. Today an agent driving your own browser leaves visits that look like yours.
+- **A claim, traced to its path.** From a sentence in an agent's report back to `Search → Page → Page`, plus the
+  pages it opened but never cited.
+- **Drift and prompt injection.** Flag trails that leave the task, such as a page that sent the agent to a domain
+  nobody asked for. The path shows the exact hop that caused it.
+- **Replay.** Open an agent's research session in the viewer, step by step, like the demo replay.
+
+The pieces that exist: the session predicate that rebuilds a trail in order, `trace_research_session`, the privacy
+shield, the viewer replay, and `mcp --trace`, which already records every tool call an agent makes on Organ. What
+is missing is the `actor` tag and a collector for agent-driven browsers, whose visits don't reach the Chrome
+history Organ reads today.
+
 ## More
 
 - [`docs/REFERENCE.md`](docs/REFERENCE.md): the extension in detail, graph model, session predicate, CLI, MCP tools, safety model, performance, limitations, project layout.
