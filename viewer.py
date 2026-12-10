@@ -1217,6 +1217,9 @@ _TEMPLATE = """<!doctype html>
 <script id="graph-data" type="application/json">__GRAPH_JSON__</script>
 <script>
 (() => {
+  // The page as the server sent it, before this script touches it: switching EN / ES re-runs the page
+  // from this copy instead of asking the bridge to rebuild it (that can take seconds on a big graph).
+  const PRISTINE = window.__organPristine || (window.__organPristine = "<!DOCTYPE html>\\n" + document.documentElement.outerHTML);
   // English by default; user can switch EN / ES anytime (saved in localStorage + ?lang=en|es).
   const urlLang = new URLSearchParams(location.search).get("lang");
   let savedLang = "";
@@ -1234,7 +1237,11 @@ _TEMPLATE = """<!doctype html>
       try { localStorage.setItem("organ_lang", target); } catch {}
       const u = new URL(location.href);
       u.searchParams.set("lang", target);
-      location.href = u.toString();
+      try {
+        history.replaceState(null, "", u.toString());
+        const html = PRISTINE;
+        document.open(); document.write(html); document.close();
+      } catch { location.href = u.toString(); }
     });
   });
   if (LANG === "en") {
@@ -1442,19 +1449,16 @@ _TEMPLATE = """<!doctype html>
         if (!visited.has(nb)) { visited.add(nb); queue.push(nb); }
       }
     }
-    // Pages opened on their own (new tab, typed URL, a link from another app) have no edge: they join the
-    // other pages of the same browsing session (same `story` id from the server) instead of being dropped.
-    if (n.story) {
-      for (const m of data.nodes) {
-        if (m.story === n.story && !visited.has(m.id)) {
-          visited.add(m.id);
-          const q2 = [m.id];
-          while (q2.length) {
-            const cur = q2.shift();
-            compIds.push(cur);
-            for (const nb of undirected.get(cur) || []) {
-              if (!visited.has(nb)) { visited.add(nb); q2.push(nb); }
-            }
+    // A page opened on its own (new tab, typed URL, a link from another app) has no edge. The loose pages of
+    // one browsing session become ONE separate story ("opened directly"), never mixed into a real trail.
+    let loose = false;
+    if (compIds.length === 1 && !(undirected.get(n.id) || new Set()).size) {
+      loose = true;
+      if (n.story) {
+        for (const m of data.nodes) {
+          if (m.story === n.story && !visited.has(m.id) && !(undirected.get(m.id) || new Set()).size) {
+            visited.add(m.id);
+            compIds.push(m.id);
           }
         }
       }
@@ -1462,7 +1466,7 @@ _TEMPLATE = """<!doctype html>
     const compSet = new Set(compIds);
     const compNodes = compIds.map(id => nodeById.get(id));
     const compEdges = allEdges.filter(e => compSet.has(e.source) && compSet.has(e.target));
-    if (!compEdges.length && !compNodes.some(x => x.kind === "page")) continue;
+    if (!compEdges.length && !loose) continue;
 
     const files = compNodes.filter(x => x.kind === "file");
     const pages = compNodes.filter(x => x.kind === "page");
@@ -1476,6 +1480,7 @@ _TEMPLATE = """<!doctype html>
     const searchNode = pages.find(p => (p.title || "").startsWith("🔍"));
     let title = searchNode ? searchNode.title : (hotNode ? hotNode.title : `${L("Sesión", "Session")} #${storySeq}`);
     if (!searchNode && !pages.length && files.length) title = files[0].title;
+    if (loose) title = L("Abiertas directamente", "Opened directly") + ` · ${pages.length}`;
 
     stories.push({
       id: `story-${storySeq++}`,

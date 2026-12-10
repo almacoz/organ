@@ -151,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and self.path.partition("?")[0] in ("/", "/dashboard"):
             return self._dashboard()
         why = self._allowed()
-        if method == "POST" and not why:
+        if method == "POST" and not why and self.path.partition("?")[0].rstrip("/") in ("/tabs", "/resolve"):
             _State.version += 1                # saved tabs, resolved loops... the dashboard must be rebuilt
         if why:
             return self._send(403, {"error": why})
