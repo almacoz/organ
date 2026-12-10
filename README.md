@@ -66,6 +66,7 @@ flowchart LR
 | 📌 **Close tabs without fear** | One click saves every tab into the graph and closes it. Get them back **unloaded**, in a collapsed group, so 40 tabs don't eat your RAM. |
 | 🧵 **The graph finds the real tasks** | 7 pending tabs, but paths in the graph show **2 threads + 2 loose ends**. Close a whole thread at once. |
 | 🕸️ **Context, connected** | Every tab stays linked to the search that led to it, the pages after it and the files you downloaded: `Search → Page → Page → File`. |
+| ↩️ **Pick up where you left off** | Say *"I'm back on the SQLite thing"* and the agent rebuilds the trail by session: search → pages → downloads, with the notes you saved and the tabs still pending. |
 | 🧠 **Memory on the nodes** | The agent writes notes, tags and reminders *onto* the pages and files they're about. Your history stays read-only. |
 | 🔒 **Local, with a shield** | The graph never leaves your disk. With Ollama nothing leaves at all; with Claude, a privacy firewall strips secrets first. |
 
