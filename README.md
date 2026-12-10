@@ -1,24 +1,41 @@
 # Organ
+### Your digital life deserves a memory.
 
-**A memory layer for your digital life.**
-Agents remember what you tell them. Organ remembers what you do, and keeps it as a graph in
-[Relate by Neo4j](https://relatedb.ai), so every tab keeps its path.
+**Agents remember what you tell them. Organ remembers what you do.**
 
-Built for the **Relate by Neo4j Hackathon**, theme *"Context, connected"*.
+Every tab has a story. Every download has an origin. Every search connects to something else.
 
-### The problem
+Organ captures those connections and turns your digital activity into a living knowledge graph, powered by [Relate by Neo4j](https://relatedb.ai). So when you close a tab, you don't lose the context behind it.
 
-My computer takes forever to start and the browser feels heavy, and I keep ignoring the 40+ tabs I have open,
-because closing them feels like forgetting. Then the browser restarts, something is lost, I restore the session
-and it is a pile with no order and no reason. Same with downloads: a file with a strange name, and no idea
-where it came from.
+**Built for the Relate by Neo4j Hackathon — "Context, connected".**
 
-### What Organ does
+---
 
-You close your tabs without fear, then prune. Organ saves open tabs and your Chrome / Brave / Edge history into a
-**local graph in Relate (embedded Neo4j: one `.rl` file, Cypher, no server)**. The graph tells you which tabs are
-really the same task and where every download came from. Your AI agent (Claude Desktop, Cursor, Codex, or a fully
-offline Ollama model) reads the same graph through [MCP](https://modelcontextprotocol.io).
+## The problem: Your browser remembers pages, not why they mattered.
+
+40+ tabs open. A browser that takes forever to start. A computer running out of patience.
+
+You keep those tabs because closing them feels like throwing away information. Then your browser crashes, you restore the session, and everything comes back: dozens of tabs, no structure, no context, no clue where to pick up.
+
+Downloads are no better. A file with a meaningless name, buried in a folder, with no memory of which page led to it or why you downloaded it.
+
+**Your digital life is full of information. What's missing is the story that connects it.**
+
+## What Organ does: Close the tabs. Keep the context.
+
+Organ turns your browsing activity into a connected memory layer.
+
+It captures your open tabs and Chrome, Brave, or Edge browsing history, then stores them in a local graph using Relate — an embedded Neo4j database.
+
+That graph connects the dots:
+
+- **Recover your context:** Discover which tabs belong to the same task, project, or research session.
+- **Trace every download:** Know which page a file came from and what led you there.
+- **Let AI explore your digital memory:** Claude Desktop, Cursor, Codex, or even a fully offline Ollama model can access the same graph through [MCP](https://modelcontextprotocol.io).
+
+No more keeping tabs open just because you're afraid of forgetting. Organ keeps the connections, so you can close the clutter.
+
+And it's local-first: one `.rl` file, Cypher queries, and no database server to manage.
 
 ```mermaid
 flowchart LR
@@ -76,12 +93,21 @@ Everyday use (bridge at login, manual install): see the [reference](docs/REFEREN
 
 ---
 
-## Why Neo4j / Relate
+## Why Neo4j / Relate: Because context is connected.
 
-A browser records *which visit opened which*, *which page started each download* and *which search produced
-which results*. In SQL those are recursive self-joins you write and tune by hand. In Relate they are paths, and
-paths are what an agent needs to explain *why*. A tab is not a row: a list or a notes file keeps the *thing* and
-loses the *path*.
+A browser session is more than a collection of URLs.
+
+One page leads to another. A search produces results. A page triggers a download. A browsing trail becomes a research path.
+
+In a relational database, exploring those connections often means recursive self-joins and queries you have to build and maintain.
+
+In Relate, they're simply **paths**.
+
+And paths matter because an AI agent doesn't just need to know *what* you visited. It needs to understand how you got there, what connects those pages, and why they might matter.
+
+A tab is not just a row. A folder is not a memory. A list of URLs is not context.
+
+**Organ preserves the relationships — so your AI can understand the story, not just read the history.**
 
 ### 🧵 Threads: which of my 40 tabs are the same task?
 
