@@ -647,16 +647,37 @@ _TEMPLATE = """<!doctype html>
     font-variant-numeric: tabular-nums;
   }
 
-  /* SVG Miro-style tactile 3D cards */
-  .edge { fill: none; stroke-opacity: 0.7; transition: opacity 0.15s, stroke 0.15s; }
+  /* Custom subtle scrollbars */
+  .story-list::-webkit-scrollbar, .tab-body::-webkit-scrollbar { width: 6px; }
+  .story-list::-webkit-scrollbar-track, .tab-body::-webkit-scrollbar-track { background: transparent; }
+  .story-list::-webkit-scrollbar-thumb, .tab-body::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+  }
+
+  /* SVG Miro-style tactile 3D cards & flowing edges */
+  @keyframes edgeFlow {
+    from { stroke-dashoffset: 24; }
+    to   { stroke-dashoffset: 0; }
+  }
+  #viewport { transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+  #viewport.no-anim { transition: none; }
+
+  .edge { fill: none; stroke-opacity: 0.68; transition: opacity 0.18s, stroke 0.18s; }
   .edge.nav { stroke: var(--nav); stroke-width: 2; }
   .edge.dl { stroke: var(--dl); stroke-width: 2.3; stroke-dasharray: 6 4; }
-  .edge.dim { opacity: 0.13; }
-  .edge.hi { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2.8; }
+  .edge.dim { opacity: 0.12; }
+  .edge.hi {
+    stroke: var(--accent);
+    stroke-opacity: 1;
+    stroke-width: 2.8;
+    stroke-dasharray: 7 5;
+    animation: edgeFlow 1.05s linear infinite;
+  }
   .edge.dl.hi { stroke: var(--dl); }
 
-  .node { cursor: pointer; transition: opacity 0.15s; }
-  .node.dim { opacity: 0.2; }
+  .node { cursor: pointer; transition: opacity 0.18s; }
+  .node.dim { opacity: 0.18; }
   .node-box {
     rx: 14;
     ry: 14;
@@ -664,7 +685,7 @@ _TEMPLATE = """<!doctype html>
     stroke: var(--card-stroke);
     stroke-width: 1.3;
     filter: url(#card-shadow);
-    transition: stroke 0.14s, fill 0.2s;
+    transition: stroke 0.16s, fill 0.2s, stroke-width 0.16s;
   }
   .node:hover .node-box {
     stroke: var(--accent);
@@ -689,11 +710,36 @@ _TEMPLATE = """<!doctype html>
   /* Agent replay */
   .node.agent .node-box { stroke: #8b5cf6; stroke-width: 2.8; filter: url(#card-shadow-hover); }
   .node.agent .node-accent { fill: #8b5cf6; }
-  .edge.agent { stroke: #8b5cf6; stroke-opacity: 1; stroke-width: 3.2; }
+  .edge.agent {
+    stroke: #8b5cf6;
+    stroke-opacity: 1;
+    stroke-width: 3.2;
+    stroke-dasharray: 8 4;
+    animation: edgeFlow 0.85s linear infinite;
+  }
   .agent-head { margin-bottom: 10px; }
-  .agent-head h3 { margin: 0 0 4px; font-size: 14px; }
+  .agent-head h3 { margin: 0 0 4px; font-size: 14.5px; letter-spacing: -0.01em; }
   .agent-controls { display: flex; gap: 6px; margin: 8px 0 8px; }
   .agent-controls button { flex: 1; justify-content: center; font-size: 12px; white-space: nowrap; flex-wrap: nowrap; gap: 4px; }
+  .agent-controls button.primary {
+    background: linear-gradient(135deg, #4262ff 0%, #8b5cf6 100%);
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+  }
+  .agent-controls button.primary:hover { filter: brightness(1.06); }
+  .agent-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    overflow: hidden;
+    margin: 0 0 9px;
+  }
+  .agent-progress-bar {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #4262ff 0%, #8b5cf6 100%);
+    transition: width 0.3s ease;
+  }
   .agent-kawaii {
     min-height: 28px;
     margin: 0 0 10px;
@@ -711,28 +757,78 @@ _TEMPLATE = """<!doctype html>
   .agent-step {
     border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 10px 11px;
-    margin-bottom: 9px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
     cursor: pointer;
     background: var(--surface-solid);
-    transition: border-color 0.15s, background 0.15s;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.15s, background 0.15s, transform 0.14s, box-shadow 0.15s;
   }
-  .agent-step:hover { border-color: #8b5cf6; }
-  .agent-step.active { border-color: #8b5cf6; background: rgba(139, 92, 246, 0.08); }
-  .agent-q { font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+  .agent-step:hover { border-color: #8b5cf6; transform: translateY(-1px); }
+  .agent-step.active {
+    border-color: #8b5cf6;
+    background: rgba(139, 92, 246, 0.09);
+    box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.15);
+    padding: 11px 12px;
+  }
+  .agent-q { font-size: 12.5px; font-weight: 600; line-height: 1.35; margin-bottom: 0; padding-right: 34px; }
+  .agent-step.active .agent-q { margin-bottom: 7px; }
   .agent-call {
     font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
     color: #8b5cf6;
-    background: rgba(139, 92, 246, 0.08);
+    background: rgba(139, 92, 246, 0.09);
     border-radius: 7px;
-    padding: 5px 7px;
-    word-break: break-word;
-    margin-bottom: 6px;
+    padding: 5px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 7px;
   }
-  .agent-lines { margin: 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--muted); }
-  .agent-lines li { margin: 2px 0; white-space: pre-wrap; word-break: break-word; }
-  .agent-step:not(.active) .agent-lines li:nth-child(n+4) { display: none; }
-  .agent-num { font-size: 10.5px; color: var(--muted); float: right; }
+  .agent-lines { margin: 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--muted); line-height: 1.42; }
+  .agent-lines li { margin: 3px 0; white-space: pre-wrap; word-break: break-word; }
+  .agent-step:not(.active) .agent-call,
+  .agent-step:not(.active) .agent-lines { display: none; }
+  .agent-num { font-size: 10.5px; color: var(--muted); float: right; font-variant-numeric: tabular-nums; }
+
+  /* Collapsible day / category groups in left drawer */
+  .left-hint {
+    padding: 6px 12px 2px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  details.day-group { margin: 2px 0 6px; }
+  details.day-group > summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 6px;
+    border-radius: 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    user-select: none;
+  }
+  details.day-group > summary::-webkit-details-marker { display: none; }
+  details.day-group > summary:hover { background: var(--surface-2); color: var(--text); }
+  details.day-group > summary .day-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    font-size: 10.5px;
+  }
+  details.day-group > summary .day-chev { transition: transform 0.15s; font-size: 10px; }
+  details.day-group:not([open]) > summary .day-chev { transform: rotate(-90deg); }
+  details.day-group .day-items {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 4px;
+  }
   .kbd { font: 10.5px ui-monospace, Menlo, monospace; border: 1px solid var(--border-strong);
          border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; margin: 0 1px; }
 
@@ -885,12 +981,13 @@ _TEMPLATE = """<!doctype html>
 <aside class="island drawer-left" id="drawer-left" aria-label="Historial">
   <div class="drawer-head">
     <div class="seg seg-sm" id="left-mode">
-      <button class="active" data-mode="sessions" type="button" title="Lo que visitaste, agrupado por sesión y día">🕘 Visitas</button>
-      <button data-mode="files" type="button" title="Todo lo que descargaste y de dónde vino">⬇ Descargas</button>
-      <button data-mode="loops" type="button" id="left-mode-loops" title="Pestañas que guardaste o cerraste con la extensión, y recordatorios" hidden>📌 Pendientes</button>
+      <button class="active" data-mode="sessions" type="button" title="Tus recorridos conectados, agrupados por día">Historias</button>
+      <button data-mode="files" type="button" title="Archivos descargados y de dónde vinieron">Archivos</button>
+      <button data-mode="loops" type="button" id="left-mode-loops" title="Pestañas cerradas y guardadas para retomar luego" hidden>Guardadas</button>
     </div>
     <span id="story-count" class="count-pill">0</span>
   </div>
+  <div id="left-hint" class="left-hint">Recorridos agrupados por día</div>
   <div class="story-list" id="story-list"></div>
 </aside>
 
@@ -898,8 +995,8 @@ _TEMPLATE = """<!doctype html>
 <aside class="island drawer-right" id="drawer-right" aria-label="Detalles">
   <div class="tabs">
     <button class="active" data-tab="details" type="button">Detalles</button>
-    <button data-tab="hot" type="button" title="Páginas clave">🔥 Clave</button>
-    <button data-tab="sources" type="button">🌐 Fuentes</button>
+    <button data-tab="hot" type="button" title="Páginas clave">Clave</button>
+    <button data-tab="sources" type="button">Fuentes</button>
     <button data-tab="agent" type="button" id="tab-btn-agent" hidden>🤖 Agente</button>
   </div>
   <div class="tab-body">
@@ -929,7 +1026,6 @@ _TEMPLATE = """<!doctype html>
   <span><i class="dot" style="background:var(--page)"></i>Página</span>
   <span><i class="dot" style="background:var(--hot)"></i>Destacada</span>
   <span><i class="dot" style="background:var(--file);border-radius:3px"></i>Archivo</span>
-  <span class="meta" style="margin:0" title="Atajos de teclado"><span class="kbd">F</span>centrar <span class="kbd">J</span><span class="kbd">K</span>historias <span class="kbd">/</span>buscar <span class="kbd">Esc</span>limpiar</span>
 </div>
 
 <!-- Bottom-Center Active Story Pill -->
@@ -979,11 +1075,12 @@ _TEMPLATE = """<!doctype html>
       "Buscar": "Search", "Una historia": "One story", "Mapa general": "Overview", "Ordenar historias": "Sort stories",
       "Abrir sitios ↗": "Open sites ↗", "Mostrar u ocultar panel de detalles": "Show or hide details",
       "Cambiar entre tema claro y oscuro": "Toggle light / dark theme", "Historial": "History",
-      "Lo que visitaste, agrupado por sesión y día": "What you visited, grouped by session and day",
-      "🕘 Visitas": "🕘 Visits", "Todo lo que descargaste y de dónde vino": "Everything you downloaded and where it came from",
-      "⬇ Descargas": "⬇ Downloads", "📌 Pendientes": "📌 Pending",
-      "Pestañas que guardaste o cerraste con la extensión, y recordatorios": "Tabs you saved or closed with the extension, and reminders",
-      "Detalles": "Details", "Páginas clave": "Key pages", "🔥 Clave": "🔥 Key", "🌐 Fuentes": "🌐 Sources", "🤖 Agente": "🤖 Agent",
+      "Tus recorridos conectados, agrupados por día": "Your connected browsing stories, grouped by day",
+      "Historias": "Stories", "Archivos descargados y de dónde vinieron": "Downloaded files and where they came from",
+      "Archivos": "Files", "Guardadas": "Saved",
+      "Pestañas cerradas y guardadas para retomar luego": "Tabs saved and closed to pick up later",
+      "Recorridos agrupados por día": "Stories grouped by day",
+      "Detalles": "Details", "Páginas clave": "Key pages", "Clave": "Key", "Fuentes": "Sources", "🤖 Agente": "🤖 Agent",
       "Haz clic en cualquier tarjeta del lienzo para ver su recorrido y abrir el sitio.": "Click any card on the canvas to see its trail and open the site.",
       "Páginas más conectadas": "Most connected pages", "Fuentes de esta vista": "Sources in this view",
       "Sitios que más conectas": "Sites you connect the most", "Página": "Page", "Destacada": "Key page", "Archivo": "File",
@@ -1295,7 +1392,8 @@ _TEMPLATE = """<!doctype html>
   let nodeEls = new Map();
   let edgeEls = [];
 
-  function applyTransform() {
+  function applyTransform(instant = false) {
+    viewport.classList.toggle("no-anim", instant);
     viewport.setAttribute("transform", `translate(${panX},${panY}) scale(${scale})`);
     zoomPctEl.textContent = `${Math.round(scale * 100)}%`;
   }
@@ -1313,8 +1411,8 @@ _TEMPLATE = """<!doctype html>
     const minY = Math.min(...currentNodes.map(n => n.y)) - 20;
     const maxY = Math.max(...currentNodes.map(n => n.y + CARD_H)) + 20;
 
-    const s = Math.min(availW / Math.max(maxX - minX, 1), availH / Math.max(maxY - minY, 1), 1.1);
-    scale = Math.max(0.1, s * 0.92);
+    const s = Math.min(availW / Math.max(maxX - minX, 1), availH / Math.max(maxY - minY, 1), 1.22);
+    scale = Math.max(0.1, s * 0.94);
     panX = leftPad + (availW - (maxX - minX) * scale) / 2 - minX * scale;
     panY = topPad + (availH - (maxY - minY) * scale) / 2 - minY * scale;
     applyTransform();
@@ -1351,7 +1449,7 @@ _TEMPLATE = """<!doctype html>
     if (!subset.length) return;
     currentNodes = subset;
     fitView();
-    scale = Math.min(scale, 1.05);
+    scale = Math.min(scale, 1.18);
     currentNodes = saved;
     applyTransform();
   }
@@ -1639,11 +1737,11 @@ _TEMPLATE = """<!doctype html>
         const label = fk === "pdf" ? L("Abrir PDF ↗", "Open PDF ↗") : L("Abrir archivo ↗", "Open file ↗");
         html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.file_uri)}" target="_blank" rel="noopener noreferrer">${label}</a></div>`;
       }
-      html += `<p class="meta"><strong>${L("Ruta", "Path")}:</strong> ${esc(n.path)}</p>`;
+      html += `<p class="meta" title="${esc(n.path)}"><strong>${L("Ruta", "Path")}:</strong> ${esc(shortPath(n.path))}</p>`;
     } else {
       html += `<p class="meta"><strong>${L("Fuente", "Source")}:</strong> ${esc(n.domain)} · ${n.degree || 0} ${L("conexiones", "connections")}</p>`;
       html += `<div class="open-row"><a class="btn-link primary" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${L("Abrir sitio ↗", "Open site ↗")}</a></div>`;
-      html += `<p class="meta"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.url)}</a></p>`;
+      html += `<p class="meta"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer" title="${esc(n.url)}">${esc(shortUrl(n.url))}</a></p>`;
     }
     if (n.timestamp) html += `<p class="meta"><strong>${L("Fecha", "Date")}:</strong> ${esc(n.timestamp.replace("T", " ").slice(0, 16))}</p>`;
 
@@ -1677,7 +1775,25 @@ _TEMPLATE = """<!doctype html>
     });
   }
 
-  let leftMode = "sessions";   // "sessions" | "files"
+  const shortUrl = u => {
+    const raw = String(u || "");
+    try {
+      const p = new URL(raw);
+      const host = p.hostname.replace(/^www\\./, "");
+      const rest = (p.pathname === "/" ? "" : p.pathname) + (p.search ? "…" : "");
+      return clip(host + rest, 42);
+    } catch {
+      return clip(raw, 42);
+    }
+  };
+  const shortPath = p => {
+    const parts = String(p || "").replace(/\\\\/g, "/").split("/").filter(Boolean);
+    return parts.length <= 2 ? parts.join("/") : "…/" + parts.slice(-2).join("/");
+  };
+  const tidyUrls = txt => String(txt || "").replace(/https?:\\/\\/[^\\s"')\\]]+/g, m => shortUrl(m));
+
+  let leftMode = "sessions";   // "sessions" | "files" | "loops"
+  const leftHintEl = document.getElementById("left-hint");
   const DAY = 86400000;
   function dayLabel(ts) {
     if (!ts) return L("Sin fecha", "No date");
@@ -1686,16 +1802,27 @@ _TEMPLATE = """<!doctype html>
     const diff = Math.round((today - d) / DAY);
     if (diff === 0) return L("Hoy", "Today");
     if (diff === 1) return L("Ayer", "Yesterday");
-    return d.toLocaleDateString(LANG, { weekday: "long", day: "numeric", month: "short" });
+    return d.toLocaleDateString(LANG, { weekday: "short", day: "numeric", month: "short" });
   }
   const hhmm = ts => ts ? new Date(ts * 1000).toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" }) : "";
-  function withDayHeads(items, tsOf, rowHtml) {
-    let last = null;
-    return items.map(it => {
+  function withDayHeads(items, tsOf, rowHtml, isActiveItem = () => false) {
+    const groups = [];
+    const byLabel = new Map();
+    for (const it of items) {
       const lbl = dayLabel(tsOf(it));
-      const head = lbl !== last ? `<div class="day-head">${esc(lbl)}</div>` : "";
-      last = lbl;
-      return head + rowHtml(it);
+      let g = byLabel.get(lbl);
+      if (!g) { g = { lbl, items: [], hasActive: false }; byLabel.set(lbl, g); groups.push(g); }
+      g.items.push(it);
+      if (isActiveItem(it)) g.hasActive = true;
+    }
+    const searching = Boolean(searchInput.value.trim());
+    return groups.map((g, idx) => {
+      const openAttr = (searching || idx === 0 || g.hasActive) ? " open" : "";
+      return `
+        <details class="day-group"${openAttr}>
+          <summary><span>${esc(g.lbl)}</span><span class="day-meta">${g.items.length} <span class="day-chev">▾</span></span></summary>
+          <div class="day-items">${g.items.map(rowHtml).join("")}</div>
+        </details>`;
     }).join("");
   }
   function activateStory(id) {
@@ -1719,32 +1846,43 @@ _TEMPLATE = """<!doctype html>
     const filtered = getFilteredStories();
     if (filtered.length && !filtered.some(s => s.id === activeStoryId)) activeStoryId = filtered[0].id;
 
+    if (leftHintEl) {
+      leftHintEl.textContent = leftMode === "loops"
+        ? L("Pestañas cerradas y guardadas para retomar", "Saved & closed tabs to pick up later")
+        : leftMode === "files"
+          ? L("Descargas agrupadas por día", "Downloads grouped by day")
+          : L("Recorridos agrupados por día", "Stories grouped by day");
+    }
+
     if (leftMode === "loops") {
       const q = searchInput.value.trim().toLowerCase();
       const items = (data.loops || []).filter(l => !q || `${l.title} ${l.url} ${l.domain}`.toLowerCase().includes(q));
       storyCountEl.textContent = `${items.length}`;
-      if (!items.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("Nada pendiente. Guarda tus pestañas con la extensión.", "Nothing pending. Save your tabs with the extension.")}</p>`; return; }
+      if (!items.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("Nada guardado. Cierra tus pestañas con la extensión.", "Nothing saved yet. Close your tabs with the extension.")}</p>`; return; }
       const order = ["course", "shopping", "application", "work", "reading", "video", "other"];
       const groups = LANG === "es"
-        ? { course: "Cursos y certificaciones", shopping: "Compras", application: "Formularios y postulaciones",
-            work: "Trabajo", reading: "Para leer", video: "Para ver", other: "Otros" }
-        : { course: "Courses & certifications", shopping: "Purchases", application: "Forms & applications",
-            work: "Work", reading: "To read", video: "To watch", other: "Other" };
+        ? { course: "Cursos", shopping: "Compras", application: "Formularios",
+            work: "Trabajo", reading: "Lectura", video: "Videos", other: "Otros" }
+        : { course: "Courses", shopping: "Shopping", application: "Forms",
+            work: "Work", reading: "Reading", video: "Video", other: "Other" };
       let html = "";
+      let gi = 0;
       for (const k of order) {
         const g = items.filter(l => (l.kind || "other") === k);
         if (!g.length) continue;
-        html += `<div class="day-head">${g[0].emoji} ${esc(groups[k])}</div>` + g.map(l => {
+        const openAttr = (q || gi < 2) ? " open" : "";
+        gi++;
+        html += `<details class="day-group"${openAttr}><summary><span>${g[0].emoji} ${esc(groups[k])}</span><span class="day-meta">${g.length} <span class="day-chev">▾</span></span></summary><div class="day-items">` + g.map(l => {
           const c = l.context || {};
           const why = c.searched_for ? `🔍 «${esc(c.searched_for[0])}»` : (c.came_from ? `↩ ${esc(c.came_from)}` : "");
           const dl = c.downloads ? ` · <b>⬇ ${c.downloads.length}</b>` : "";
           return `
         <div class="story-card file-row${l.due ? " loop-due" : ""}" data-loop="${esc(l.url)}">
           <div class="story-row"><span class="story-title" title="${esc(l.url)}">${esc(l.title)}</span></div>
-          <div class="story-sub" style="margin-left:0">${esc(l.domain)} · ${L(esc(age(l.idle)) + " sin mirarla", "untouched for " + esc(l.idle))}${l.status === "parked" ? L(" · cerrada", " · closed") : ""}${dl}</div>
+          <div class="story-sub" style="margin-left:0">${esc(l.domain)} · ${L(esc(age(l.idle)) + " sin mirarla", "untouched for " + esc(l.idle))}${dl}</div>
           ${why ? `<div class="story-sub" style="margin-left:0">${why}</div>` : ""}
         </div>`;
-        }).join("");
+        }).join("") + `</div></details>`;
       }
       storyListEl.innerHTML = html;
       storyListEl.querySelectorAll("[data-loop]").forEach(card => card.addEventListener("click", () => {
@@ -1770,11 +1908,11 @@ _TEMPLATE = """<!doctype html>
           <div class="story-row"><span class="story-time">${hhmm(f.ts)}</span><span class="story-title" title="${esc(f.path || f.title)}">📄 ${esc((f.path || "").split(/[\\/]/).pop() || f.title)}</span></div>
           <div class="story-sub">${L("desde", "from")} ${esc(originOf(f) || L("origen desconocido", "unknown origin"))}</div>
         </div>`;
-      });
+      }, ({ f }) => f.id === selectedNodeId);
     } else {
       storyCountEl.textContent = activeDomainFilter ? `${filtered.length} · ${activeDomainFilter}` : `${filtered.length}`;
-      if (!filtered.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("No hay visitas que coincidan.", "No matching visits.")}</p>`; return; }
-      // Chronological, newest first, grouped by day.
+      if (!filtered.length) { storyListEl.innerHTML = `<p class="meta" style="padding:8px">${L("No hay historias que coincidan.", "No matching stories.")}</p>`; return; }
+      // Chronological, newest first, grouped by collapsible day.
       const byTime = filtered.slice().sort((a, b) => (b.maxTs - a.maxTs));
       storyListEl.innerHTML = withDayHeads(byTime, s => s.maxTs, s => {
         const isActive = viewMode === "story" && s.id === activeStoryId;
@@ -1791,7 +1929,7 @@ _TEMPLATE = """<!doctype html>
           <div class="story-sub">${bits.join(" · ")}</div>
           ${fileList}
         </div>`;
-      });
+      }, s => viewMode === "story" && s.id === activeStoryId);
     }
 
     storyListEl.querySelectorAll(".story-card").forEach(card => {
@@ -1860,9 +1998,9 @@ _TEMPLATE = """<!doctype html>
     if (!panning) return;
     panX = ev.clientX - panStart.x;
     panY = ev.clientY - panStart.y;
-    applyTransform();
+    applyTransform(true);
   });
-  window.addEventListener("pointerup", () => { panning = false; svg.classList.remove("dragging"); });
+  window.addEventListener("pointerup", () => { panning = false; svg.classList.remove("dragging"); viewport.classList.remove("no-anim"); });
   svg.addEventListener("wheel", ev => {
     ev.preventDefault();
     const factor = ev.deltaY < 0 ? 1.1 : 0.91;
@@ -1871,7 +2009,7 @@ _TEMPLATE = """<!doctype html>
     panX = ev.clientX - (ev.clientX - panX) * ratio;
     panY = ev.clientY - (ev.clientY - panY) * ratio;
     scale = next;
-    applyTransform();
+    applyTransform(true);
   }, { passive: false });
   svg.addEventListener("click", () => { selectedNodeId = null; agentKeep = null; applyHighlight(); });
 
@@ -2082,6 +2220,8 @@ _TEMPLATE = """<!doctype html>
   function showAgentStep(i, { scroll = true } = {}) {
     if (!trace || !trace.steps[i]) return;
     agentStep = i;
+    const bar = document.getElementById("agent-progress-bar");
+    if (bar) bar.style.width = `${Math.round(((i + 1) / trace.steps.length) * 100)}%`;
     agentPanel.querySelectorAll(".agent-step").forEach(el => el.classList.toggle("active", Number(el.dataset.i) === i));
     const el = agentPanel.querySelector(`.agent-step[data-i="${i}"]`);
     if (el && scroll) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -2115,20 +2255,21 @@ _TEMPLATE = """<!doctype html>
     agentPanel.innerHTML = `
       <div class="agent-head">
         <h3>${esc((LANG === "es" && trace.title_es) || trace.title || L("Agente", "Agent"))}</h3>
-        <p class="meta" style="margin:0">${esc((LANG === "es" && trace.note_es) || trace.note || "")}</p>
+        <p class="meta" style="margin:0">${L("Clic en un paso o ▶ Reproducir para ver el recorrido.", "Click a step or ▶ Play to trace it on the graph.")}</p>
       </div>
       <div class="agent-controls">
-        <button id="agent-prev" type="button">◀</button>
+        <button id="agent-prev" type="button" title="←">◀</button>
         <button id="agent-play" type="button" class="primary">${L("▶ Reproducir", "▶ Play")}</button>
-        <button id="agent-next" type="button">▶|</button>
+        <button id="agent-next" type="button" title="→">▶|</button>
       </div>
+      <div class="agent-progress"><div id="agent-progress-bar" class="agent-progress-bar"></div></div>
       <div id="agent-kawaii" class="agent-kawaii" aria-live="polite"></div>
       ${trace.steps.map((st, i) => `
         <div class="agent-step" data-i="${i}">
           <span class="agent-num">${i + 1}/${trace.steps.length}</span>
-          ${st.question ? `<div class="agent-q">🧑 ${esc((LANG === "es" && st.question_es) || st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
-          <div class="agent-call">${esc(st.call)}</div>
-          <ul class="agent-lines">${((LANG === "es" && st.lines_es) || st.lines).map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+          ${st.question ? `<div class="agent-q">${esc((LANG === "es" && st.question_es) || st.question)}</div>` : `<div class="agent-q">🤖 ${esc(st.at || "")}</div>`}
+          <div class="agent-call" title="${esc(st.call)}">${esc(tidyUrls(st.call))}</div>
+          <ul class="agent-lines">${((LANG === "es" && st.lines_es) || st.lines).map(l => `<li>${esc(tidyUrls(l))}</li>`).join("")}</ul>
         </div>`).join("")}`;
     const kawaiiEl = document.getElementById("agent-kawaii");
     kawaiiLoader = new KawaiiAgentLoader({
@@ -2178,6 +2319,14 @@ _TEMPLATE = """<!doctype html>
       drawerRight.classList.remove("collapsed");
       toggleRightBtn.classList.add("on");
     }
+    showAgentStep(0, { scroll: false });
+    window.addEventListener("keydown", ev => {
+      if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (!document.getElementById("tab-agent").classList.contains("active")) return;
+      if (ev.key === "ArrowRight") { ev.preventDefault(); document.getElementById("agent-next")?.click(); }
+      else if (ev.key === "ArrowLeft") { ev.preventDefault(); document.getElementById("agent-prev")?.click(); }
+      else if (ev.key === " ") { ev.preventDefault(); document.getElementById("agent-play")?.click(); }
+    });
   }
 })();
 </script>

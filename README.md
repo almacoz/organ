@@ -13,7 +13,7 @@ Saving and closing tabs is the entry point; **the graph is the product.**
 Built for the Relate by Neo4j Hackathon, theme *"Context, connected"*. Relate mode: **single file**.
 
 > **For evaluators, 3 minutes**
-> 1. **See it, no install:** open [`demo/index.html`](demo/index.html) (clone or download it) → 🤖 **Agent** tab → ▶ **Play**.
+> 1. **See it live, no install:** open the **[interactive demo](https://almacoz.github.io/organ/demo/)** (source: [`demo/index.html`](demo/index.html)) → 🤖 **Agent** tab → ▶ **Play**.
 >    It replays an agent using the real tools on a demo graph.
 > 2. **Run it:** `git clone https://github.com/almacoz/organ && cd organ && ./start.sh` (Windows: `start.cmd`).
 >    One command, no questions, demo data, your history is never read, and no API key. It opens the dashboard.
@@ -72,7 +72,7 @@ flowchart LR
 
 ## Try it in one minute
 
-**No install:** open [`demo/index.html`](demo/index.html) → 🤖 **Agent** tab → ▶ **Play**. It replays an agent using the real tools on the demo graph.
+**No install:** open the **[live interactive demo](https://almacoz.github.io/organ/demo/)** (or [`demo/index.html`](demo/index.html) locally) → 🤖 **Agent** tab → ▶ **Play**. It replays an agent using the real tools on the demo graph.
 
 **The real thing:**
 
