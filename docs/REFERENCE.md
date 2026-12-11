@@ -385,7 +385,7 @@ duplicate edges.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 43 tests, ~2.5 s, all on generated fake history
+pytest -q          # 64 tests, ~5 s, all on generated fake history
 ```
 
 They cover:

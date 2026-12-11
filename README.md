@@ -14,11 +14,22 @@ Built for the Relate by Neo4j Hackathon, theme *"Context, connected"*. Relate mo
 
 > **For evaluators, 3 minutes**
 > 1. **See it live, no install:** open the **[interactive demo](https://almacoz.github.io/organ/demo/)** (source: [`demo/index.html`](demo/index.html)) → 🤖 **Agent** tab → ▶ **Play**.
->    It replays an agent using the real tools on a demo graph.
+>    The questions are scripted; every answer is computed by the real MCP tools on the demo graph (`demo/demo.rl`).
 > 2. **Run it:** `git clone https://github.com/almacoz/organ && cd organ && ./start.sh` (Windows: `start.cmd`).
 >    One command, no questions, demo data, your history is never read, and no API key. It opens the dashboard.
 > 3. **Where Relate matters:** [Threads](#-threads-which-of-my-40-tabs-are-the-same-task) (hub-pruned neighbourhood
 >    expansion in Cypher) and [Where did this come from?](#-where-did-this-come-from) (paths with a session predicate).
+
+The core query, from [`db.py`](db.py) (simplified: the per-profile check is left out, and `$gap` / `$slack` are the session limits):
+
+```cypher
+MATCH (src:Page)-[dl:DOWNLOADED]->(f:File)
+OPTIONAL MATCH path = (a:Page)-[rs:NAVIGATED_TO*1..3]->(src)
+WHERE last(rs).timestamp <= dl.timestamp + $slack
+  AND ALL(i IN range(0, size(rs) - 2)
+          WHERE rs[i + 1].timestamp - rs[i].timestamp <= $gap)
+RETURN f.filename, [n IN nodes(path) | n.title] AS trail
+```
 
 ### The problem
 
