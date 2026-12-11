@@ -73,3 +73,4 @@ button.small { padding: 4px 9px; font-size: 12px; }
 button.small.go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 button.small.link { background: transparent; border-color: transparent; color: var(--muted); }
 button.danger { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 600; }
+.notice .btns { justify-content: flex-end; }

@@ -26,14 +26,13 @@ const STRINGS = {
     nothingToClose: (p, s) => `Saved ${s} tabs, closed none: ` + (p ? `${p} are pinned, and Organ never closes pinned tabs. Unpin the ones you want it to close.` : "there are no web pages to close."), closing: "Saving and closing…",
     closedMsg: n => `You closed ${n} tabs. They're saved in your graph; here is what's still pending.`,
     reopen: n => `↺ Reopen the ${n} I was using`, reopenOld: n => `+ ${n} older (untouched for days)`,
-    adoptTitle: "Tabs saved before Organ was reloaded",
-    adoptHint: "Bring back the ones from this Chrome profile; they stay saved either way.",
-    adoptRow: (n, label) => `${label || "Another profile"} · ${n} tab${n === 1 ? "" : "s"}`,
-    adoptBtn: "Bring back", adoptHide: "Not mine", adopted: n => `${n} saved tabs are back in this extension.`,
-    clearAskTitle: "Your agent asks to clear Chrome history",
-    clearAsk: (n, d) => "To delete from Chrome's history: " + [n ? `${n} page${n === 1 ? "" : "s"}` : "", d.length ? `all of ${d.join(", ")}` : ""].filter(Boolean).join(" and ") + ". Organ keeps its copy.",
+    adoptTitle: "Want your tabs back? 👋",
+    adoptText: (n, label) => `You had ${n} tab${n === 1 ? "" : "s"} saved` + (label ? ` in ${label}` : "") + ". They're safe; I can show them here again.",
+    adoptBtn: "Yes, bring them", adoptHide: "No, thanks", adopted: n => `Done, your ${n} tabs are back. 🙌`,
+    clearAskTitle: "Clear this from Chrome's history? 🧹",
+    clearAsk: (n, d) => [n ? `${n} page${n === 1 ? "" : "s"}` : "", d.length ? `everything from ${d.join(", ")}` : ""].filter(Boolean).join(" and ") + ". Organ keeps its copy, so you can open them again later.",
     clearTabs: "Open tabs on them will be closed (saved first).",
-    clearYes: "Delete from Chrome", clearNoPerm: "Chrome did not allow history access, so nothing was deleted.",
+    clearYes: "Yes, clear it", clearNoPerm: "Chrome did not allow history access, so nothing was deleted.",
     clearDone: (n, t) => `Deleted ${n} address${n === 1 ? "" : "es"} from Chrome's history` + (t ? `, closed ${t} tab${t === 1 ? "" : "s"}.` : "."),
     reopenTip: "Pinned tabs and the ones used in the 24 h before closing. Pinned ones come back pinned.", reopened: n => `Reopened ${n} tabs in a collapsed group, unloaded: they use memory only when you click one.`,
     capture: "Also save the text of AI threads", captureTip: "Opt-in. Only when you press Save: copies the visible text of Google AI Mode, ChatGPT, Claude, Gemini and Perplexity chats (secrets and emails removed, 8 KB max) so you keep them even if the link expires. Chrome asks for permission on those sites.",
@@ -69,14 +68,13 @@ const STRINGS = {
     nothingToClose: (p, s) => `Guardé ${s} pestañas y no cerré ninguna: ` + (p ? `${p} están fijadas, y Organ nunca cierra las fijadas. Desfija las que quieras que cierre.` : "no hay páginas web para cerrar."), closing: "Guardando y cerrando…",
     closedMsg: n => `Cerraste ${n} pestañas. Están guardadas en tu grafo; aquí está lo que quedó pendiente.`,
     reopen: n => `↺ Reabrir las ${n} que estaba usando`, reopenOld: n => `+ ${n} antiguas (sin tocar hace días)`,
-    adoptTitle: "Pestañas guardadas antes de recargar Organ",
-    adoptHint: "Recupera las de este perfil de Chrome; igual siguen guardadas.",
-    adoptRow: (n, label) => `${label || "Otro perfil"} · ${n} pestaña${n === 1 ? "" : "s"}`,
-    adoptBtn: "Recuperar", adoptHide: "No son mías", adopted: n => `${n} pestañas guardadas volvieron a esta extensión.`,
-    clearAskTitle: "Tu agente pide borrar historial de Chrome",
-    clearAsk: (n, d) => "Se borrará del historial de Chrome: " + [n ? `${n} página${n === 1 ? "" : "s"}` : "", d.length ? `todo ${d.join(", ")}` : ""].filter(Boolean).join(" y ") + ". Organ conserva su copia.",
+    adoptTitle: "¿Recuperamos tus pestañas? 👋",
+    adoptText: (n, label) => `Tenías ${n} pestaña${n === 1 ? "" : "s"} guardada${n === 1 ? "" : "s"}` + (label ? ` en ${label}` : "") + ". Están a salvo; las puedo mostrar aquí otra vez.",
+    adoptBtn: "Sí, tráelas", adoptHide: "No, gracias", adopted: n => `Listo, volvieron tus ${n} pestañas. 🙌`,
+    clearAskTitle: "¿Borro esto del historial de Chrome? 🧹",
+    clearAsk: (n, d) => [n ? `${n} página${n === 1 ? "" : "s"}` : "", d.length ? `todo lo de ${d.join(", ")}` : ""].filter(Boolean).join(" y ") + ". Organ guarda su copia, así que las puedes abrir luego.",
     clearTabs: "Las pestañas abiertas en esas páginas se cerrarán (antes se guardan).",
-    clearYes: "Borrar de Chrome", clearNoPerm: "Chrome no permitió el acceso al historial; no se borró nada.",
+    clearYes: "Sí, bórralo", clearNoPerm: "Chrome no permitió el acceso al historial; no se borró nada.",
     clearDone: (n, t) => `Borradas ${n} direcciones del historial de Chrome` + (t ? `, ${t} pestañas cerradas.` : "."),
     reopenTip: "Las fijadas y las usadas en las 24 h antes de cerrar. Las fijadas vuelven fijadas.", reopened: n => `Reabiertas ${n} pestañas en un grupo plegado, sin cargar: solo usan memoria cuando haces clic en una.`,
     capture: "Guardar también el texto de los hilos de IA", captureTip: "Opcional. Solo cuando pulsas Guardar: copia el texto visible de chats de Google AI Mode, ChatGPT, Claude, Gemini y Perplexity (sin secretos ni correos, máx. 8 KB) para conservarlos aunque el enlace expire. Chrome pide permiso para esos sitios.",
@@ -90,6 +88,8 @@ const STRINGS = {
   },
 };
 let T = STRINGS[BG_LANG];
+// Extension pages can read localStorage synchronously: paint in the right language from the first frame.
+try { const l = self.localStorage && localStorage.getItem("organLang"); if (l === "es" || l === "en") { BG_LANG = l; T = STRINGS[l]; } } catch (_) {}
 
 function _applyLangCode(lang) {
   BG_LANG = lang === "es" ? "es" : "en";
@@ -102,7 +102,10 @@ async function loadLang() {
   if (_langLoaded) return BG_LANG;
   try {
     const { organLang } = await chrome.storage.local.get("organLang");
-    if (organLang === "en" || organLang === "es") _applyLangCode(organLang);
+    if (organLang === "en" || organLang === "es") {
+      _applyLangCode(organLang);
+      try { self.localStorage && localStorage.setItem("organLang", organLang); } catch (_) {}
+    }
   } catch (_) {}
   _langLoaded = true;
   return BG_LANG;
@@ -111,6 +114,7 @@ async function loadLang() {
 async function setLang(lang) {
   const code = _applyLangCode(lang);
   _langLoaded = true;
+  try { self.localStorage && localStorage.setItem("organLang", code); } catch (_) {}
   try { await chrome.storage.local.set({ organLang: code }); } catch (_) {}
   return code;
 }

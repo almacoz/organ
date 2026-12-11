@@ -989,12 +989,17 @@ class Graph:
 
     def _ext_profile_map(self) -> dict[str, str]:
         """Infer which synced Chrome profile each extension profile (`ext:...`) belongs to,
-        using shared pages in the graph: (:Tab)-[:SHOWS]->(:Page)-[:NAVIGATED_TO {profile}]-()."""
+        using shared pages in the graph: (:Tab)-[:SHOWS]->(:Page)-[:NAVIGATED_TO {profile}]-().
+        Cached for the life of this connection (one request): several methods need it."""
+        cached = getattr(self, "_ext_map_cache", None)
+        if cached is not None:
+            return cached
         best: dict[str, str] = {}
         for r in self.run(EXT_PROFILE_MATCHES):
             ext_id, cp = r.get("ext_id") or "", r.get("chrome_profile") or ""
             if ext_id and cp and ext_id not in best:
                 best[ext_id] = cp
+        self._ext_map_cache = best
         return best
 
     def profiles(self) -> list[dict[str, Any]]:
@@ -1980,9 +1985,10 @@ class Graph:
                         "AND t.profile <> $me RETURN t.profile AS ext, count(t) AS tabs, max(t.parked_at) AS last, "
                         "max(t.last_seen) AS seen", {"me": ext_profile or ""})
         labels = self._profile_labels()
-        mine = self._ext_profile_map().get(ext_profile, "")
+        ext_map = self._ext_profile_map()
+        mine = ext_map.get(ext_profile, "")
         out = [{"from": r["ext"], "tabs": int(r["tabs"]), "last_parked": iso(r["last"]) if r["last"] else None,
-                "label": labels.get(r["ext"], ""), "same_profile": bool(mine) and self._ext_profile_map().get(r["ext"]) == mine}
+                "label": labels.get(r["ext"], ""), "same_profile": bool(mine) and ext_map.get(r["ext"]) == mine}
                # only extension ids that stopped reporting (removed / reinstalled), never a live one in another profile
                for r in rows if r["tabs"] and int(r["seen"] or 0) < time.time() - 15 * 60]
         return sorted(out, key=lambda x: (not x["same_profile"], -x["tabs"]))
@@ -1990,6 +1996,7 @@ class Graph:
     def adopt_tabs(self, ext_profile: str, from_profile: str) -> dict:
         if not (ext_profile.startswith("ext:") and from_profile.startswith("ext:")) or ext_profile == from_profile:
             return {"error": "bad profile"}
+        self._ext_map_cache = None
         rows = self.run("MATCH (t:Tab {profile: $old}) SET t.profile = $new RETURN count(t) AS n",
                         {"old": from_profile, "new": ext_profile})
         return {"adopted": int(rows[0]["n"]) if rows else 0}
@@ -2152,6 +2159,7 @@ class Graph:
 
         Tabs on a blocked domain (privacy.py: password managers, banks, ...) are neither stored nor closed."""
         now = int(time.time() if now is None else now)
+        self._ext_map_cache = None
         prof = (profile or "").strip()
         rows, skipped, blocked, seen, snaps = [], 0, 0, set(), []
         for t in tabs:
