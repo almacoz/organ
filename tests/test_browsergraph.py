@@ -1136,3 +1136,20 @@ def test_forget_site_previews_then_deletes_only_with_the_code(writable):
         assert g.run("MATCH (p:Page {domain:'mail.google.com'}) RETURN count(p) AS n")[0]["n"] == 0
         assert g.run("MATCH (p:Page {domain:'example.com'}) RETURN count(p) AS n")[0]["n"] == 1
         assert g.forget_site("mail.google.com").get("nothing_stored")
+
+
+def test_browser_commands_queue_take_once_and_report(writable, monkeypatch):
+    import mcp_server
+    monkeypatch.setattr(mcp_server, "open_graph", lambda read_only=True: open_graph(writable, read_only=read_only))
+    assert "error" in mcp_server.open_pages(["javascript:alert(1)", "file:///etc/passwd"])
+    q = mcp_server.open_pages(["https://example.com/a", "https://example.com/a", "https://example.com/b"], title="X")
+    assert q["pages"] == 2
+    assert "error" in mcp_server.clear_chrome_history(domains=["com"])
+    c = mcp_server.clear_chrome_history(domains=["https://www.mail.google.com/"], profile="Profile 99")
+    assert c["domains"] == ["mail.google.com"] and c["needs_user_confirmation"]
+    with open_graph(writable) as g:
+        got = g.take_commands("ext:abc")                  # the clear_history one is for another profile
+        assert [x["action"] for x in got] == ["open"] and got[0]["urls"] == ["https://example.com/a", "https://example.com/b"]
+        assert g.take_commands("ext:abc") == []           # taken only once
+        assert g.finish_command(got[0]["id"], "done", {"opened": 2})["ok"]
+        assert g.recent_commands()[1]["status"] == "done" or g.recent_commands()[0]["status"] == "done"

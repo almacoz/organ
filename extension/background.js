@@ -7,6 +7,7 @@ const NUDGE_MIN = 5;       // ask the bridge what deserves a reminder (cheap: ~6
 function schedule() {
   chrome.alarms.create("snapshot", { delayInMinutes: 0.2, periodInMinutes: SNAPSHOT_MIN });
   chrome.alarms.create("nudge", { delayInMinutes: 1, periodInMinutes: NUDGE_MIN });
+  chrome.alarms.create("commands", { delayInMinutes: 0.5, periodInMinutes: 1 });   // what the agent asked for
 }
 chrome.runtime.onInstalled.addListener(schedule);
 chrome.runtime.onStartup.addListener(schedule);
@@ -37,6 +38,8 @@ async function pollNudges() {
 
 async function refreshBadge() {
   const res = await bgApi("/loops");
+  const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
+  if (pendingClear.length) return setBadge("!");            // the agent is waiting for a confirmation
   await setBadge((res.loops || []).filter(l => l.due).length + (res.reminders || []).filter(r => r.overdue).length);
 }
 
@@ -44,6 +47,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   try {
     if (alarm.name === "snapshot") await bgSnapshot(false);
     if (alarm.name === "nudge") await pollNudges();
+    if (alarm.name === "commands") await bgPollCommands();
     await refreshBadge();
   } catch (e) {
     await chrome.action.setBadgeBackgroundColor({ color: "#9ca3af" });
@@ -56,6 +60,10 @@ async function entry(nid) {
   return notifUrls[nid];
 }
 chrome.notifications.onClicked.addListener(async nid => {
+  if (nid.startsWith("clear|")) {                           // confirm in the full popup page
+    chrome.tabs.create({ url: chrome.runtime.getURL("popup.html?full=1") });
+    return chrome.notifications.clear(nid);
+  }
   const e = await entry(nid);
   if (e && e.url) chrome.tabs.create({ url: e.url });
   else chrome.tabs.create({ url: chrome.runtime.getURL("popup.html?full=1") });   // the daily digest
@@ -78,6 +86,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     nudgeNow: () => pollNudges(),
     reopen: () => bgReopenLast(msg.part === "older" ? "older" : "recent"),
     discard: () => bgDiscard(),
+    pollCommands: () => bgPollCommands(),
+    clearHistory: () => bgRunClear(String(msg.id || ""), !!msg.confirmed),
     openLazy: () => bgOpenLazy((msg.urls || []).filter(u => TRACKABLE.test(u)).slice(0, 60), String(msg.title || "Organ").slice(0, 40)),
   }[msg && msg.cmd];
   if (!run) return false;

@@ -240,3 +240,32 @@ loadLang().then(() => {
   refresh();
   ask("nudgeNow");   // a reminder that just came due shows up now, not at the next poll
 });
+
+
+// The agent asked to delete pages from Chrome's history: nothing happens until the user presses Delete here.
+async function showClear() {
+  const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
+  const sec = $("clear-sec");
+  sec.hidden = !pendingClear.length;
+  sec.innerHTML = pendingClear.map((p, i) => `<div class="clear-card" data-i="${i}">
+      <b>${T.clearAskTitle}</b>
+      <p>${T.clearAsk(p.urls.length, p.domains)}${p.close_tabs ? " " + T.clearTabs : ""}</p>
+      <div class="row"><button class="danger" data-act="yes">${T.clearYes}</button>
+        <button data-act="no">${T.cancel}</button></div></div>`).join("");
+  sec.querySelectorAll("button[data-act]").forEach(b => b.addEventListener("click", async () => {
+    const p = pendingClear[Number(b.closest("[data-i]").dataset.i)];
+    const yes = b.dataset.act === "yes";
+    b.disabled = true;
+    if (yes) {
+      let ok = false;
+      try { ok = await chrome.permissions.request({ permissions: ["history"] }); } catch (e) { say(String(e.message || e), true); }
+      if (!ok) { b.disabled = false; return say(T.clearNoPerm, true); }
+    }
+    const r = await ask("clearHistory", { id: p.id, confirmed: yes });
+    if (r && r.ok && yes && !r.result.error) say(T.clearDone(r.result.deleted_urls, r.result.closed_tabs));
+    else if (r && r.ok && r.result && r.result.error) say(r.result.error, true);
+    showClear();
+  }));
+}
+showClear();
+ask("pollCommands").then(() => showClear()).catch(() => {});

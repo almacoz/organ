@@ -29,6 +29,9 @@ Save and close all your tabs into your local Organ graph, see what you left pend
 `tabs` (read URLs and titles of your tabs, close them), `alarms`, `notifications`, `storage`, `tabGroups`, `scripting`, and network access to
 `http://127.0.0.1:47811` only. No other host, no analytics, no remote code.
 
+Optional, asked only when used: access to the AI-thread sites (see below), and *history*, the first time you confirm
+an agent's request to delete pages from Chrome's history (`clear_chrome_history`). Nothing is deleted without that click.
+
 ## Saving the text of AI threads (opt-in)
 
 Off by default. The popup's checkbox "Also save the text of AI threads" asks Chrome for *optional* access to

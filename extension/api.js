@@ -179,3 +179,75 @@ async function bgDiscard() {
   }
   return { discarded: n };
 }
+
+
+// ---- Commands from the agent (MCP -> bridge -> here) ----------------------------------------------------- //
+// "open": open pages unloaded in a collapsed group, right away. "clear_history": never runs on its own; it waits
+// in chrome.storage until the user presses Delete in the popup (which is also the click Chrome needs to grant
+// the optional "history" permission).
+async function bgPollCommands() {
+  const { commands = [] } = await bgApi("/commands");
+  let opened = 0, waiting = 0;
+  for (const c of commands) {
+    if (c.action === "open") {
+      const urls = (c.urls || []).filter(u => /^https?:/i.test(u)).slice(0, 60);
+      try {
+        const r = await bgOpenLazy(urls, String(c.title || "Organ").slice(0, 40));
+        opened += r.reopened;
+        await bgApi("/commands/done", { id: c.id, status: "done", result: { opened: r.reopened } });
+      } catch (e) {
+        await bgApi("/commands/done", { id: c.id, status: "failed", result: { error: String(e.message || e) } }).catch(() => {});
+      }
+    } else if (c.action === "clear_history") {
+      const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
+      if (!pendingClear.some(p => p.id === c.id)) pendingClear.push({ id: c.id, at: Date.now(), urls: c.urls || [],
+        domains: c.domains || [], close_tabs: c.close_tabs !== false });
+      await chrome.storage.local.set({ pendingClear });
+      waiting++;
+      chrome.notifications.create("clear|" + c.id, { type: "basic", iconUrl: "icons/128.png", priority: 2,
+        title: T.clearAskTitle, message: T.clearAsk((c.urls || []).length, c.domains || []) });
+    }
+  }
+  return { opened, waiting };
+}
+
+const _hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (_) { return ""; } };
+const _inSites = (u, sites) => { const h = _hostOf(u); return sites.some(d => h === d || h.endsWith("." + d)); };
+
+async function bgRunClear(id, confirmed) {
+  const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
+  const job = pendingClear.find(p => p.id === id);
+  await chrome.storage.local.set({ pendingClear: pendingClear.filter(p => p.id !== id) });
+  if (!job) return { error: "gone" };
+  if (!confirmed) {
+    await bgApi("/commands/done", { id, status: "cancelled" }).catch(() => {});
+    return { cancelled: true };
+  }
+  if (!chrome.history || !(await chrome.permissions.contains({ permissions: ["history"] }))) {
+    await bgApi("/commands/done", { id, status: "failed", result: { error: "history permission not granted" } }).catch(() => {});
+    return { error: "history permission not granted" };
+  }
+  const exact = new Set(job.urls.map(u => u.split("#")[0]));
+  let closed = 0;
+  if (job.close_tabs) {
+    await bgSnapshot(false).catch(() => {});                 // keep them saved in Organ before closing
+    const tabs = await chrome.tabs.query({});
+    const ids = tabs.filter(t => t.url && (exact.has(t.url.split("#")[0]) || _inSites(t.url, job.domains))).map(t => t.id);
+    if (ids.length) await chrome.tabs.remove(ids);
+    closed = ids.length;
+  }
+  const gone = new Set();
+  for (const d of job.domains) {
+    const hits = await chrome.history.search({ text: d, startTime: 0, maxResults: 100000 });
+    for (const h of hits) if (_inSites(h.url, [d])) { await chrome.history.deleteUrl({ url: h.url }); gone.add(h.url); }
+  }
+  for (const u of exact) {
+    await chrome.history.deleteUrl({ url: u });
+    gone.add(u);
+    const hits = await chrome.history.search({ text: _hostOf(u), startTime: 0, maxResults: 2000 });
+    for (const h of hits) if (h.url.split("#")[0] === u) { await chrome.history.deleteUrl({ url: h.url }); gone.add(h.url); }
+  }
+  const result = { deleted_urls: gone.size, closed_tabs: closed };
+  await bgApi("/commands/done", { id, status: "done", result }).catch(() => {});
+  return result;
+}

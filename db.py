@@ -1972,6 +1972,55 @@ class Graph:
 
 
     # -- open loops (tabs) and reminders --------------------------------- #
+    # -- commands for the browser (agent -> bridge -> extension) ------------------------------------- #
+    # The agent cannot touch the browser; it leaves a Command in the graph and the extension picks it up on its
+    # next poll (about a minute). Opening pages runs directly; deleting Chrome history waits for the user's click.
+    COMMAND_TTL = 2 * 3600
+
+    def queue_command(self, action: str, payload: dict, profile: str = "") -> dict:
+        import uuid
+        cid = "cmd:" + uuid.uuid4().hex[:12]
+        self.run("CREATE (c:Command {id: $id, action: $action, payload: $payload, profile: $profile, "
+                 "created_at: $now, status: 'pending'})",
+                 {"id": cid, "action": action, "payload": json.dumps(payload, ensure_ascii=False),
+                  "profile": (profile or "").strip(), "now": int(time.time())})
+        return {"id": cid}
+
+    def take_commands(self, ext_profile: str = "") -> list[dict]:
+        """Pending commands for the extension instance that asks (`ext:...`), marked as taken."""
+        now = int(time.time())
+        self.run("MATCH (c:Command {status: 'pending'}) WHERE c.created_at < $old SET c.status = 'expired'",
+                 {"old": now - self.COMMAND_TTL})
+        rows = self.run("MATCH (c:Command {status: 'pending'}) RETURN c.id AS id, c.action AS action, "
+                        "c.payload AS payload, c.profile AS profile ORDER BY c.created_at")
+        if not rows:
+            return []
+        chrome_id = self._ext_profile_map().get(ext_profile, "")
+        label = self._profile_labels().get(chrome_id, "") if chrome_id else ""
+        out = []
+        for r in rows:
+            want = r["profile"] or ""
+            if want and not (_matches_profile(ext_profile, "", want)
+                             or (chrome_id and _matches_profile(chrome_id, label, want))):
+                continue
+            self.run("MATCH (c:Command {id: $id}) SET c.status = 'taken', c.taken_by = $by, c.taken_at = $now",
+                     {"id": r["id"], "by": ext_profile, "now": now})
+            out.append({"id": r["id"], "action": r["action"], **json.loads(r["payload"] or "{}")})
+        return out
+
+    def finish_command(self, cid: str, status: str, result: dict | None = None) -> dict:
+        status = status if status in ("done", "cancelled", "failed") else "failed"
+        rows = self.run("MATCH (c:Command {id: $id}) SET c.status = $st, c.result = $res, c.finished_at = $now "
+                        "RETURN c.id AS id", {"id": str(cid), "st": status, "now": int(time.time()),
+                                              "res": json.dumps(result or {}, ensure_ascii=False)[:4000]})
+        return {"ok": bool(rows)}
+
+    def recent_commands(self, limit: int = 10) -> list[dict]:
+        rows = self.run("MATCH (c:Command) RETURN c.id AS id, c.action AS action, c.status AS status, "
+                        "c.profile AS profile, c.created_at AS created_at, c.result AS result "
+                        "ORDER BY c.created_at DESC LIMIT $n", {"n": int(limit)})
+        return [{**r, "created_at": iso(r["created_at"]), "result": json.loads(r["result"] or "{}")} for r in rows]
+
     # -- forgetting a whole site (user request; never edits history, only removes it) ---------------- #
     _SITE_MATCH = "(p.domain = $d OR p.domain ENDS WITH $dot)"
     _TWO_PART_SUFFIXES = frozenset("com.co gov.co edu.co org.co net.co co.uk org.uk ac.uk com.br com.mx com.ar "

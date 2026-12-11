@@ -10,6 +10,8 @@ Endpoints (JSON):
     POST /tabs     {tabs, close, capture} -> save a snapshot of open tabs; close=true marks them 'parked';
                                   capture=true (user pressed Save) lets AI-thread tabs carry `snapshot.text`
     GET  /loops                   -> pending tabs + reminders, with graph context
+    GET  /commands                -> what the agent asked the browser to do (open pages / clear history), once
+    POST /commands/done {id, status, result} -> the extension reports back
     POST /nudges   {}             -> what to notify now (and mark it as notified)
     POST /resolve  {id, action, days} -> mark a loop done / snooze it
 
@@ -191,6 +193,17 @@ class Handler(BaseHTTPRequestHandler):
                     res = g.resolve_loop(str(body.get("id", "")), str(body.get("action", "done")),
                                          float(body.get("days", 1)))
                 return self._send(400 if "error" in res else 200, res)
+            if (method, path) == ("GET", "/commands"):
+                with open_graph(_State.db) as g:
+                    cmds = g.take_commands(profile)
+                for c in cmds:
+                    _State.log(f"command {c['action']} -> extension [{profile}]")
+                return self._send(200, {"commands": cmds})
+            if (method, path) == ("POST", "/commands/done"):
+                with open_graph(_State.db) as g:
+                    res = g.finish_command(str(body.get("id", "")), str(body.get("status", "")),
+                                           body.get("result") if isinstance(body.get("result"), dict) else {})
+                return self._send(200, res)
             return self._send(404, {"error": "not found"})
         except GraphLockedError as exc:
             return self._send(503, {"error": str(exc)})
