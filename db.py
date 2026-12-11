@@ -2064,7 +2064,7 @@ class Graph:
         return [{**r, "created_at": iso(r["created_at"]), "result": json.loads(r["result"] or "{}")} for r in rows]
 
     # -- forgetting a whole site (user request; never edits history, only removes it) ---------------- #
-    _SITE_MATCH = "(p.domain = $d OR p.domain ENDS WITH $dot)"
+    _SITE_MATCH = "(p.domain = $d OR p.domain ENDS WITH $dot OR ($d = 'file:' AND p.url STARTS WITH 'file:'))"
     _TWO_PART_SUFFIXES = frozenset("com.co gov.co edu.co org.co net.co co.uk org.uk ac.uk com.br com.mx com.ar "
                                    "com.au co.jp com.pe com.ec com.es".split())
 
@@ -2073,6 +2073,8 @@ class Graph:
         """'https://www.Mail.google.com/x' -> 'mail.google.com'. None for a bare TLD / public suffix."""
         import ipaddress
         d = (domain or "").strip().lower()
+        if d in ("file", "file:", "file://") or d.startswith("file:///"):
+            return "file:"                        # pages opened from local files (no host)
         if "://" in d:
             d = (__import__("urllib.parse").parse.urlsplit(d).hostname or "")
         d = d.split("/")[0].strip(".")

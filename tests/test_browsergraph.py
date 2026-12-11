@@ -1170,3 +1170,12 @@ def test_reinstalled_extension_can_adopt_its_old_tabs_and_last_batch(writable):
         assert {i["url"] for i in batch["items"]} == {"https://example.com/a", "https://example.com/b"}
         assert [i["pinned"] for i in batch["items"] if i["url"].endswith("/a")] == [True]
         assert g.adoptable_tabs("ext:new") == []
+
+
+def test_forget_site_handles_local_files(writable):
+    with open_graph(writable) as g:
+        g.upsert_pages([{"url": "file:///Users/x/demo/index.html", "title": "demo", "domain": "", "last_visit": 5}])
+        pre = g.forget_site("file")
+        assert pre["site"] == "file:" and pre["would_delete"]["pages"] == 1
+        assert g.forget_site("file", confirm=pre["confirm"])["deleted"]["pages"] == 1
+        assert g.run("MATCH (p:Page) WHERE p.url STARTS WITH 'file:' RETURN count(p) AS n")[0]["n"] == 0

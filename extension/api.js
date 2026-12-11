@@ -212,7 +212,8 @@ async function bgPollCommands() {
 }
 
 const _hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (_) { return ""; } };
-const _inSites = (u, sites) => { const h = _hostOf(u); return sites.some(d => h === d || h.endsWith("." + d)); };
+const _inSites = (u, sites) => { const h = _hostOf(u);
+  return sites.some(d => d === "file:" ? /^file:/i.test(u) : (h === d || h.endsWith("." + d))); };
 
 async function bgRunClear(id, confirmed) {
   const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
@@ -238,7 +239,7 @@ async function bgRunClear(id, confirmed) {
   }
   const gone = new Set();
   for (const d of job.domains) {
-    const hits = await chrome.history.search({ text: d, startTime: 0, maxResults: 100000 });
+    const hits = await chrome.history.search({ text: d === "file:" ? "file://" : d, startTime: 0, maxResults: 100000 });
     for (const h of hits) if (_inSites(h.url, [d])) { await chrome.history.deleteUrl({ url: h.url }); gone.add(h.url); }
   }
   for (const u of exact) {
