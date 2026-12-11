@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "short_name": "Organ",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "__MSG_extDesc__",
   "permissions": [
     "tabs",

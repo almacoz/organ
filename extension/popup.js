@@ -188,6 +188,8 @@ document.querySelectorAll(".lang-switch button[data-lang]").forEach(b => {
     showClosedBanner();
     countTabs();
     showReopen();
+    showAdopt();
+    showClear();
     refresh();
   });
 });
@@ -221,23 +223,30 @@ async function importLastClosed() {
 // Tabs saved by this extension before it was removed and loaded again (a new id): offer to take them back.
 async function showAdopt() {
   const sec = $("adopt-sec");
+  const { adoptDismissed = [] } = await chrome.storage.local.get("adoptDismissed");
   let offers = [];
-  try { offers = (await bgApi("/adoptable")).profiles || []; } catch (_) {}
+  try { offers = ((await bgApi("/adoptable")).profiles || []).filter(o => !adoptDismissed.includes(o.from)); } catch (_) {}
   sec.hidden = !offers.length;
-  sec.innerHTML = offers.map((o, i) => `<div class="clear-card" data-i="${i}">
-      <b>${T.adoptTitle}</b><p>${T.adoptText(o.tabs, o.label)}</p>
-      <div class="row"><button class="primary" data-i="${i}">${T.adoptBtn}</button></div></div>`).join("");
-  sec.querySelectorAll("button[data-i]").forEach(b => b.addEventListener("click", async () => {
+  if (!offers.length) return;
+  sec.innerHTML = `<div class="card"><b>${esc(T.adoptTitle)}</b><p>${esc(T.adoptHint)}</p>` +
+    offers.map((o, i) => `<div class="item"><span>${esc(T.adoptRow(o.tabs, o.label))}</span>
+      <span class="btns"><button class="small link" data-no="${i}">${esc(T.adoptHide)}</button>
+      <button class="small go" data-yes="${i}">${esc(T.adoptBtn)}</button></span></div>`).join("") + `</div>`;
+  sec.querySelectorAll("button[data-yes]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true;
     try {
-      const r = await bgApi("/adopt", { from: offers[Number(b.dataset.i)].from });
+      const r = await bgApi("/adopt", { from: offers[Number(b.dataset.yes)].from });
       say(T.adopted(r.adopted));
     } catch (e) { say(e.message, true); }
     await importLastClosed();
     showAdopt(); showReopen(); refresh();
   }));
+  sec.querySelectorAll("button[data-no]").forEach(b => b.addEventListener("click", async () => {
+    adoptDismissed.push(offers[Number(b.dataset.no)].from);
+    await chrome.storage.local.set({ adoptDismissed });
+    showAdopt();
+  }));
 }
-showAdopt();
 
 async function showReopen() {
   await importLastClosed();
@@ -267,6 +276,8 @@ $("btn-discard").addEventListener("click", async () => {
 applyTranslations();
 loadLang().then(() => {
   applyTranslations();
+  showAdopt();
+  showClear();
   showClosedBanner();
   showCapture();
   showReopen();
@@ -281,11 +292,11 @@ async function showClear() {
   const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
   const sec = $("clear-sec");
   sec.hidden = !pendingClear.length;
-  sec.innerHTML = pendingClear.map((p, i) => `<div class="clear-card" data-i="${i}">
-      <b>${T.clearAskTitle}</b>
-      <p>${T.clearAsk(p.urls.length, p.domains)}${p.close_tabs ? " " + T.clearTabs : ""}</p>
-      <div class="row"><button class="danger" data-act="yes">${T.clearYes}</button>
-        <button data-act="no">${T.cancel}</button></div></div>`).join("");
+  sec.innerHTML = pendingClear.map((p, i) => `<div class="card" data-i="${i}">
+      <b>${esc(T.clearAskTitle)}</b>
+      <p>${esc(T.clearAsk(p.urls.length, p.domains))}${p.close_tabs ? " " + esc(T.clearTabs) : ""}</p>
+      <div class="btns"><button class="small link" data-act="no">${esc(T.cancel)}</button>
+        <button class="small danger" data-act="yes">${esc(T.clearYes)}</button></div></div>`).join("");
   sec.querySelectorAll("button[data-act]").forEach(b => b.addEventListener("click", async () => {
     const p = pendingClear[Number(b.closest("[data-i]").dataset.i)];
     const yes = b.dataset.act === "yes";
@@ -301,5 +312,4 @@ async function showClear() {
     showClear();
   }));
 }
-showClear();
 ask("pollCommands").then(() => showClear()).catch(() => {});

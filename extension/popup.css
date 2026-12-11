@@ -58,7 +58,18 @@ footer { padding: 8px 14px 12px; font-size: 11px; border-top: 1px solid var(--bo
 
 .opt { display: block; margin: 8px 0 0; font-size: 12px; color: #4b5563; cursor: pointer; }
 button.subtle { color: var(--muted, #888); font-size: 12px; }
-.confirm { background: #fff7ed; border-bottom: 1px solid #fdba74; }
-@media (prefers-color-scheme: dark) { .confirm { background: #2a1d12; border-color: #9a3412; } }
-.clear-card p { margin: 4px 0; }
+.notice { border-bottom: 1px solid var(--border); }
+.notice .card { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+                border-radius: 10px; padding: 8px 10px; }
+.notice.danger .card { border-left-color: #dc2626; }
+.notice .card + .card { margin-top: 6px; }
+.notice b { display: block; font-size: 12.5px; }
+.notice p { margin: 2px 0 6px; color: var(--muted); font-size: 12px; }
+.notice .item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; }
+.notice .item + .item { border-top: 1px dashed var(--border); }
+.notice .item span { font-size: 12.5px; }
+.notice .btns { display: flex; gap: 6px; flex-shrink: 0; }
+button.small { padding: 4px 9px; font-size: 12px; }
+button.small.go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.small.link { background: transparent; border-color: transparent; color: var(--muted); }
 button.danger { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 600; }
