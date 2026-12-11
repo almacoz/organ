@@ -306,9 +306,18 @@ loadLang().then(() => {
 
 
 // The agent asked to delete pages from Chrome's history: nothing happens until the user presses Delete here.
+let clearTimer = null;
 async function showClear() {
-  const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
+  const { pendingClear = [], clearJob } = await chrome.storage.local.get(["pendingClear", "clearJob"]);
   const sec = $("clear-sec");
+  if (clearJob && !pendingClear.length) {                    // a clean-up is running: show its progress
+    sec.hidden = false;
+    sec.innerHTML = `<div class="card"><b>${esc(T.clearRunning)}</b><p>${esc(T.clearProgress(clearJob.done, clearJob.total))}</p>
+      <div class="bar"><i style="width:${Math.round(100 * clearJob.done / Math.max(1, clearJob.total))}%"></i></div></div>`;
+    if (!clearTimer) clearTimer = setInterval(showClear, 1000);
+    return;
+  }
+  if (clearTimer && !clearJob) { clearInterval(clearTimer); clearTimer = null; }
   sec.hidden = !pendingClear.length;
   sec.innerHTML = pendingClear.map((p, i) => `<div class="card" data-i="${i}">
       <b>${esc(T.clearAskTitle)}</b>
@@ -325,7 +334,7 @@ async function showClear() {
       if (!ok) { b.disabled = false; return say(T.clearNoPerm, true); }
     }
     const r = await ask("clearHistory", { id: p.id, confirmed: yes });
-    if (r && r.ok && yes && !r.result.error) say(T.clearDone(r.result.deleted_urls, r.result.closed_tabs));
+    if (r && r.ok && yes && !r.result.error) say(T.clearStarted(r.result.total));
     else if (r && r.ok && r.result && r.result.error) say(r.result.error, true);
     showClear();
   }));

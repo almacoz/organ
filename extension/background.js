@@ -48,6 +48,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
     if (alarm.name === "snapshot") await bgSnapshot(false);
     if (alarm.name === "nudge") await pollNudges();
     if (alarm.name === "commands") {
+      bgContinueClear();                                     // resume a history clean-up that was cut short
       const r = await bgPollCommands();
       if (r.waiting) return setBadge("!");                  // a confirmation is waiting: say so now
       if (!r.opened) return;                                // nothing new: skip the heavier badge refresh

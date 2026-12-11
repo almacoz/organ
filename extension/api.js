@@ -215,6 +215,10 @@ const _hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); }
 const _inSites = (u, sites) => { const h = _hostOf(u);
   return sites.some(d => d === "file:" ? /^file:/i.test(u) : (h === d || h.endsWith("." + d))); };
 
+// Deleting thousands of addresses in one go freezes Chrome (each delete also updates its history UI and sync).
+// So the job is saved, done in small batches with pauses, and resumed on the next alarm if the worker stops.
+const CLEAR_CHUNK = 40, CLEAR_PAUSE_MS = 200, CLEAR_SLICE_MS = 20000;
+
 async function bgRunClear(id, confirmed) {
   const { pendingClear = [] } = await chrome.storage.local.get("pendingClear");
   const job = pendingClear.find(p => p.id === id);
@@ -237,18 +241,48 @@ async function bgRunClear(id, confirmed) {
     if (ids.length) await chrome.tabs.remove(ids);
     closed = ids.length;
   }
-  const gone = new Set();
+  const queue = new Set(exact);
   for (const d of job.domains) {
     const hits = await chrome.history.search({ text: d === "file:" ? "file://" : d, startTime: 0, maxResults: 100000 });
-    for (const h of hits) if (_inSites(h.url, [d])) { await chrome.history.deleteUrl({ url: h.url }); gone.add(h.url); }
+    for (const h of hits) if (_inSites(h.url, [d])) queue.add(h.url);
   }
   for (const u of exact) {
-    await chrome.history.deleteUrl({ url: u });
-    gone.add(u);
     const hits = await chrome.history.search({ text: _hostOf(u), startTime: 0, maxResults: 2000 });
-    for (const h of hits) if (h.url.split("#")[0] === u) { await chrome.history.deleteUrl({ url: h.url }); gone.add(h.url); }
+    for (const h of hits) if (h.url.split("#")[0] === u) queue.add(h.url);
   }
-  const result = { deleted_urls: gone.size, closed_tabs: closed };
-  await bgApi("/commands/done", { id, status: "done", result }).catch(() => {});
-  return result;
+  const { clearJob } = await chrome.storage.local.get("clearJob");
+  const next = clearJob
+    ? { ...clearJob, ids: [...clearJob.ids, id], queue: [...new Set([...clearJob.queue, ...queue])], closed: clearJob.closed + closed }
+    : { ids: [id], queue: [...queue], done: 0, closed };
+  next.total = next.done + next.queue.length;
+  await chrome.storage.local.set({ clearJob: next });
+  bgContinueClear();                                          // runs in the background; the popup shows progress
+  return { started: true, total: next.total, closed_tabs: closed };
+}
+
+let _clearing = false;
+async function bgContinueClear() {
+  if (_clearing) return;
+  _clearing = true;
+  try {
+    const t0 = Date.now();
+    let { clearJob } = await chrome.storage.local.get("clearJob");
+    while (clearJob && clearJob.queue.length && Date.now() - t0 < CLEAR_SLICE_MS) {
+      const batch = clearJob.queue.splice(0, CLEAR_CHUNK);
+      for (const u of batch) { try { await chrome.history.deleteUrl({ url: u }); } catch (_) {} }
+      clearJob.done += batch.length;
+      await chrome.storage.local.set({ clearJob });
+      await new Promise(r => setTimeout(r, CLEAR_PAUSE_MS));  // let Chrome breathe between batches
+    }
+    if (clearJob && !clearJob.queue.length) {
+      await chrome.storage.local.remove("clearJob");
+      for (const id of clearJob.ids) {
+        await bgApi("/commands/done", { id, status: "done", result: { deleted_urls: clearJob.done, closed_tabs: clearJob.closed } }).catch(() => {});
+      }
+      chrome.notifications.create("cleared|" + Date.now(), { type: "basic", iconUrl: "icons/128.png",
+        title: "Organ", message: T.clearDone(clearJob.done, clearJob.closed) });
+    }
+  } finally {
+    _clearing = false;
+  }
 }
