@@ -153,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and self.path.partition("?")[0] in ("/", "/dashboard"):
             return self._dashboard()
         why = self._allowed()
-        if method == "POST" and not why and self.path.partition("?")[0].rstrip("/") in ("/tabs", "/resolve"):
+        if method == "POST" and not why and self.path.partition("?")[0].rstrip("/") in ("/tabs", "/resolve", "/adopt"):
             _State.version += 1                # saved tabs, resolved loops... the dashboard must be rebuilt
         if why:
             return self._send(403, {"error": why})
@@ -193,6 +193,17 @@ class Handler(BaseHTTPRequestHandler):
                     res = g.resolve_loop(str(body.get("id", "")), str(body.get("action", "done")),
                                          float(body.get("days", 1)))
                 return self._send(400 if "error" in res else 200, res)
+            if (method, path) == ("GET", "/adoptable"):
+                with open_graph(_State.db) as g:
+                    return self._send(200, {"profiles": g.adoptable_tabs(profile)})
+            if (method, path) == ("POST", "/adopt"):
+                with open_graph(_State.db) as g:
+                    res = g.adopt_tabs(profile, str(body.get("from", "")))
+                _State.log(f"tabs: {res.get('adopted', 0)} adopted by [{profile}]")
+                return self._send(400 if "error" in res else 200, res)
+            if (method, path) == ("GET", "/last-closed"):
+                with open_graph(_State.db) as g:
+                    return self._send(200, g.last_closed_batch(profile))
             if (method, path) == ("GET", "/commands"):
                 with open_graph(_State.db) as g:
                     cmds = g.take_commands(profile)

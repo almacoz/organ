@@ -206,7 +206,41 @@ $("capture-chk").addEventListener("change", async e => {
 });
 showCapture();
 
+// A reinstalled extension has no local list: ask the graph for the last "Save & close all" (once per batch).
+async function importLastClosed() {
+  const { lastClosed, seenBatchAt = 0 } = await chrome.storage.local.get(["lastClosed", "seenBatchAt"]);
+  if (lastClosed) return;
+  try {
+    const b = await bgApi("/last-closed");
+    if (b && b.items && b.items.length && b.at > seenBatchAt && Date.now() - b.at < 7 * 86400e3) {
+      await chrome.storage.local.set({ lastClosed: { at: b.at, items: b.items, urls: b.items.map(i => i.url) }, seenBatchAt: b.at });
+    }
+  } catch (_) { /* bridge off */ }
+}
+
+// Tabs saved by this extension before it was removed and loaded again (a new id): offer to take them back.
+async function showAdopt() {
+  const sec = $("adopt-sec");
+  let offers = [];
+  try { offers = (await bgApi("/adoptable")).profiles || []; } catch (_) {}
+  sec.hidden = !offers.length;
+  sec.innerHTML = offers.map((o, i) => `<div class="clear-card" data-i="${i}">
+      <b>${T.adoptTitle}</b><p>${T.adoptText(o.tabs, o.label)}</p>
+      <div class="row"><button class="primary" data-i="${i}">${T.adoptBtn}</button></div></div>`).join("");
+  sec.querySelectorAll("button[data-i]").forEach(b => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const r = await bgApi("/adopt", { from: offers[Number(b.dataset.i)].from });
+      say(T.adopted(r.adopted));
+    } catch (e) { say(e.message, true); }
+    await importLastClosed();
+    showAdopt(); showReopen(); refresh();
+  }));
+}
+showAdopt();
+
 async function showReopen() {
+  await importLastClosed();
   const { lastClosed } = await chrome.storage.local.get("lastClosed");
   const fresh = lastClosed && Date.now() - lastClosed.at < 7 * 86400e3;
   const { recent, older } = splitLastClosed(fresh ? lastClosed : null);

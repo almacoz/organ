@@ -1153,3 +1153,20 @@ def test_browser_commands_queue_take_once_and_report(writable, monkeypatch):
         assert g.take_commands("ext:abc") == []           # taken only once
         assert g.finish_command(got[0]["id"], "done", {"opened": 2})["ok"]
         assert g.recent_commands()[1]["status"] == "done" or g.recent_commands()[0]["status"] == "done"
+
+
+def test_reinstalled_extension_can_adopt_its_old_tabs_and_last_batch(writable):
+    with open_graph(writable) as g:
+        g.save_tabs([{"url": "https://example.com/a", "title": "A", "pinned": False, "wasPinned": True, "lastAccessed": int(time.time() * 1000) - 3_600_000},
+                     {"url": "https://example.com/b", "title": "B"}], close=True, profile="ext:old")
+        assert g.last_closed_batch("ext:new") == {}
+        assert g.adoptable_tabs("ext:new") == []                       # ext:old is still reporting: not offered
+        g.run("MATCH (t:Tab {profile: 'ext:old'}) SET t.last_seen = 0")
+        offer = g.adoptable_tabs("ext:new")
+        assert offer and offer[0]["from"] == "ext:old" and offer[0]["tabs"] == 2
+        assert "error" in g.adopt_tabs("ext:new", "ext:new")
+        assert g.adopt_tabs("ext:new", "ext:old")["adopted"] == 2
+        batch = g.last_closed_batch("ext:new")
+        assert {i["url"] for i in batch["items"]} == {"https://example.com/a", "https://example.com/b"}
+        assert [i["pinned"] for i in batch["items"] if i["url"].endswith("/a")] == [True]
+        assert g.adoptable_tabs("ext:new") == []

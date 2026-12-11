@@ -182,7 +182,7 @@ ORDER BY s.source
 """
 
 EXT_PROFILE_MATCHES = """
-MATCH (t:Tab)-[:SHOWS]->(p:Page)-[e:NAVIGATED_TO]-()
+MATCH (t:Tab)-[:SHOWS]->(p:Page)-[e:NAVIGATED_TO|OPENED]-()
 WHERE t.profile STARTS WITH 'ext:' AND e.profile IS NOT NULL AND e.profile <> ''
 RETURN t.profile AS ext_id, e.profile AS chrome_profile, count(DISTINCT p) AS shared
 ORDER BY shared DESC
@@ -629,7 +629,7 @@ MERGE (p:Page {url: r.url})
 ON CREATE SET p.domain = r.domain, p.title = r.title, p.last_visit = r.last_access
 MERGE (t:Tab {url: r.url})
 ON CREATE SET t.first_seen = $now, t.status = 'open'
-SET t.title = r.title, t.domain = r.domain, t.kind = r.kind, t.pinned = r.pinned, t.last_seen = $now, t.full_url = r.full_url,
+SET t.title = r.title, t.domain = r.domain, t.kind = r.kind, t.pinned = r.pinned, t.was_pinned = r.was_pinned, t.last_seen = $now, t.full_url = r.full_url,
     t.profile = CASE WHEN $profile <> '' THEN $profile ELSE coalesce(t.profile, '') END,
     t.last_access = CASE WHEN r.last_access > coalesce(t.last_access, 0) THEN r.last_access ELSE t.last_access END
 WITH t, p, r
@@ -1972,6 +1972,41 @@ class Graph:
 
 
     # -- open loops (tabs) and reminders --------------------------------- #
+    # -- a reinstalled extension gets a new id: let it take back the tabs saved by the old one --------- #
+    def adoptable_tabs(self, ext_profile: str) -> list[dict]:
+        """Saved tabs owned by OTHER extension ids (e.g. before the extension was removed and loaded again),
+        with the Chrome profile each one belongs to, so the user can say "these are mine"."""
+        rows = self.run("MATCH (t:Tab) WHERE t.status IN ['parked', 'open'] AND t.profile STARTS WITH 'ext:' "
+                        "AND t.profile <> $me RETURN t.profile AS ext, count(t) AS tabs, max(t.parked_at) AS last, "
+                        "max(t.last_seen) AS seen", {"me": ext_profile or ""})
+        labels = self._profile_labels()
+        mine = self._ext_profile_map().get(ext_profile, "")
+        out = [{"from": r["ext"], "tabs": int(r["tabs"]), "last_parked": iso(r["last"]) if r["last"] else None,
+                "label": labels.get(r["ext"], ""), "same_profile": bool(mine) and self._ext_profile_map().get(r["ext"]) == mine}
+               # only extension ids that stopped reporting (removed / reinstalled), never a live one in another profile
+               for r in rows if r["tabs"] and int(r["seen"] or 0) < time.time() - 15 * 60]
+        return sorted(out, key=lambda x: (not x["same_profile"], -x["tabs"]))
+
+    def adopt_tabs(self, ext_profile: str, from_profile: str) -> dict:
+        if not (ext_profile.startswith("ext:") and from_profile.startswith("ext:")) or ext_profile == from_profile:
+            return {"error": "bad profile"}
+        rows = self.run("MATCH (t:Tab {profile: $old}) SET t.profile = $new RETURN count(t) AS n",
+                        {"old": from_profile, "new": ext_profile})
+        return {"adopted": int(rows[0]["n"]) if rows else 0}
+
+    def last_closed_batch(self, ext_profile: str) -> dict:
+        """The last 'Save & close all' of this extension profile, as the graph remembers it (for a reinstalled
+        extension that lost its local list): exact URLs, pinned flag and last use, in milliseconds."""
+        rows = self.run("MATCH (t:Tab {status: 'parked'}) WHERE t.profile = $me "
+                        "RETURN coalesce(t.full_url, t.url) AS url, coalesce(t.was_pinned, t.pinned) AS pinned, t.last_access AS last, "
+                        "t.parked_at AS at", {"me": ext_profile or ""})
+        if not rows:
+            return {}
+        at = max(int(r["at"] or 0) for r in rows)
+        batch = [r for r in rows if int(r["at"] or 0) >= at - 120]          # the same click (2 min window)
+        return {"at": at * 1000, "items": [{"url": r["url"], "pinned": bool(r["pinned"]),
+                                            "last": int(r["last"] or 0) * 1000} for r in batch]}
+
     # -- commands for the browser (agent -> bridge -> extension) ------------------------------------- #
     # The agent cannot touch the browser; it leaves a Command in the graph and the extension picks it up on its
     # next poll (about a minute). Opening pages runs directly; deleting Chrome history waits for the user's click.
@@ -2139,6 +2174,7 @@ class Graph:
             row = {"url": url, "full_url": full if url != full else None, "orig": orig, "full": full,
                    "title": title, "domain": loops.domain_of(full),
                    "kind": loops.classify(full, title), "pinned": bool(t.get("pinned")),
+                   "was_pinned": bool(t.get("wasPinned", t.get("pinned"))),   # pinned in the browser, even if closed now
                    "last_access": _secs(t.get("lastAccessed") or t.get("last_access")) or now,
                    # Only tabs the extension will really close become 'parked': not pinned or audible ones,
                    # and not ones whose URL had a secret redacted (they couldn't be reopened from the graph).

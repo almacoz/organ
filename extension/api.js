@@ -57,7 +57,7 @@ async function bgSnapshot(close, includePinned, capture) {
   const payload = [];
   for (const t of tabs.filter(t => t.url && TRACKABLE.test(t.url))) {
     const e = { url: t.url, title: t.title || "", lastAccessed: t.lastAccessed || 0,
-                pinned: !!t.pinned && !includePinned, audible: !!t.audible };
+                pinned: !!t.pinned && !includePinned, wasPinned: !!t.pinned, audible: !!t.audible };
     if (doCapture && isAiThread(t.url)) {
       const snap = await captureTab(t);
       if (snap) e.snapshot = snap;
