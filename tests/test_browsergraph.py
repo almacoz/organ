@@ -1133,7 +1133,7 @@ def test_forget_site_previews_then_deletes_only_with_the_code(writable):
         assert g.run("MATCH (p:Page {domain:'mail.google.com'}) RETURN count(p) AS n")[0]["n"] > 0
         done = g.forget_site("mail.google.com", confirm=pre["confirm"])
         assert done["deleted"]["pages"] >= 1
-        assert g.run("MATCH (p:Page {domain:'mail.google.com'}) RETURN count(p) AS n")[0]["n"] == 0
+        assert g.run("MATCH (p:Page {domain:'mail.google.com'}) WHERE p.forgotten IS NULL RETURN count(p) AS n")[0]["n"] == 0
         assert g.run("MATCH (p:Page {domain:'example.com'}) RETURN count(p) AS n")[0]["n"] == 1
         assert g.forget_site("mail.google.com").get("nothing_stored")
 
@@ -1179,3 +1179,26 @@ def test_forget_site_handles_local_files(writable):
         assert pre["site"] == "file:" and pre["would_delete"]["pages"] == 1
         assert g.forget_site("file", confirm=pre["confirm"])["deleted"]["pages"] == 1
         assert g.run("MATCH (p:Page) WHERE p.url STARTS WITH 'file:' RETURN count(p) AS n")[0]["n"] == 0
+
+
+def test_forget_site_keeps_a_trace_for_downloads_and_links(writable):
+    """Forgetting Gmail removes each email's page but a file still says it came from Gmail."""
+    with open_graph(writable) as g:
+        g.upsert_pages([{"url": "https://mail.google.com/mail/u/0/#inbox/123", "title": "Invoice from ACME", "domain": "mail.google.com", "last_visit": 50},
+                        {"url": "https://example.com/start", "title": "Start", "domain": "example.com", "last_visit": 40}])
+        g.upsert_navigations([{"src": "https://example.com/start", "dst": "https://mail.google.com/mail/u/0/#inbox/123",
+                               "visit_id": "chrome:Default:777", "profile": "chrome:Default", "timestamp": 45, "transition": "link"}])
+        g.upsert_files([{"uid": "f-acme", "filename": "acme.pdf", "path": "/tmp/acme.pdf", "mime_type": "application/pdf",
+                         "downloaded_at": 51, "source_url": "https://mail.google.com/x"}])
+        g.upsert_downloads([{"page_url": "https://mail.google.com/mail/u/0/#inbox/123", "uid": "f-acme", "timestamp": 51, "profile": "chrome:Default"}])
+        pre = g.forget_site("mail.google.com")
+        assert "forgotten" in pre["keeps"]
+        g.forget_site("mail.google.com", confirm=pre["confirm"])
+        titles = [r["t"] for r in g.run("MATCH (p:Page) WHERE p.domain = 'mail.google.com' RETURN p.title AS t")]
+        assert titles == ["mail.google.com · forgotten"]                     # no email titles left
+        src = g.run("MATCH (p:Page)-[:DOWNLOADED]->(:File {uid: 'f-acme'}) RETURN p.title AS t")
+        assert [r["t"] for r in src] == ["mail.google.com · forgotten"]       # the file still knows where it came from
+        assert g.run("MATCH (:Page {url: 'https://example.com/start'})-[:NAVIGATED_TO]->(z:Page) RETURN z.title AS t")[0]["t"].endswith("forgotten")
+        assert g.run("MATCH (z:Page {forgotten: true})-[:TAGGED]->(:Tag {name: 'forgotten'}) RETURN count(z) AS n")[0]["n"] == 1
+        again = g.forget_site("mail.google.com")                              # the placeholder itself is not "stored data"
+        assert again.get("nothing_stored")

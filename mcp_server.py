@@ -447,7 +447,7 @@ def remind_me(target: str, text: str, when: str = "tomorrow") -> dict[str, Any]:
         return g.remind(target, text, when)
 
 
-def forget_site(domain: str, confirm: str = "") -> dict[str, Any]:
+def forget_site(domain: str, confirm: str = "", keep_trace: bool = True) -> dict[str, Any]:
     """Forget everything stored about one site, when the USER asks ("forget all my Gmail", "remove the localhost
     tests"): its pages with their visits, saved tabs, notes, reminders and saved AI-thread text. Downloaded files
     and searches stay. It cannot add or change history, only remove it, and nothing changes in the browser.
@@ -459,9 +459,11 @@ def forget_site(domain: str, confirm: str = "") -> dict[str, Any]:
     Args:
         domain: one site, e.g. "mail.google.com" (subdomains included) or "localhost".
         confirm: the code from the preview, only after the user agreed.
+        keep_trace: keep one placeholder page "<site> · forgotten" with the site's downloads, visit times and
+            links to other sites (default), so files still say where they came from. False removes every trace.
     """
     with open_graph(read_only=False) as g:
-        return g.forget_site(domain, confirm=confirm)
+        return g.forget_site(domain, confirm=confirm, keep_trace=keep_trace)
 
 
 def _web_urls(urls: list[str] | None) -> list[str]:

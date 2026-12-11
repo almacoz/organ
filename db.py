@@ -2064,7 +2064,8 @@ class Graph:
         return [{**r, "created_at": iso(r["created_at"]), "result": json.loads(r["result"] or "{}")} for r in rows]
 
     # -- forgetting a whole site (user request; never edits history, only removes it) ---------------- #
-    _SITE_MATCH = "(p.domain = $d OR p.domain ENDS WITH $dot OR ($d = 'file:' AND p.url STARTS WITH 'file:'))"
+    _SITE_MATCH = ("(p.domain = $d OR p.domain ENDS WITH $dot OR ($d = 'file:' AND p.url STARTS WITH 'file:')) "
+                   "AND p.forgotten IS NULL")
     _TWO_PART_SUFFIXES = frozenset("com.co gov.co edu.co org.co net.co co.uk org.uk ac.uk com.br com.mx com.ar "
                                    "com.au co.jp com.pe com.ec com.es".split())
 
@@ -2100,21 +2101,50 @@ class Graph:
         notes = int(self.run(f"MATCH (n)-[:ABOUT]->(p:Page) WHERE {w} RETURN count(n) AS n", p)[0]["n"])
         return {"pages": pages, "saved_tabs": tabs, "notes_and_reminders": notes}
 
-    def _forget_site(self, d: str) -> dict:
+    def _forget_site(self, d: str, keep_trace: bool = True) -> dict:
+        """Delete the site's pages, saved tabs and notes. With keep_trace, its visits, downloads and the links to
+        and from other sites are moved onto ONE placeholder page ("mail.google.com · forgotten", tagged
+        'forgotten'), so a file still says it came from that site and trails keep their shape, without the
+        titles and URLs of the individual pages."""
         counts = self._site_counts(d)
-        p = {"d": d, "dot": "." + d}
+        p = {"d": d, "dot": "." + d, "z": f"organ:forgotten/{d}", "now": int(time.time())}
         w = self._SITE_MATCH
         with self.transaction():
             self.run(f"MATCH (t:Tab)-[:SHOWS]->(p:Page) WHERE {w} DETACH DELETE t", p)
             self.run(f"MATCH (n)-[:ABOUT]->(p:Page) WHERE {w} DETACH DELETE n", p)
+            if keep_trace and counts["pages"]:
+                label = "local files" if d == "file:" else d
+                self.run("MERGE (z:Page {url: $z}) SET z.domain = CASE WHEN $d = 'file:' THEN '' ELSE $d END, "
+                         "z.title = $title, z.forgotten = true, z.forgotten_at = $now, "
+                         "z.last_visit = coalesce(z.last_visit, 0) "
+                         "MERGE (tg:Tag {name: 'forgotten'}) MERGE (z)-[:TAGGED]->(tg)",
+                         {**p, "title": f"{label} · forgotten"})
+                self.run(f"MATCH (p:Page) WHERE {w} WITH max(p.last_visit) AS lv MATCH (z:Page {{url: $z}}) "
+                         "SET z.last_visit = CASE WHEN lv > z.last_visit THEN lv ELSE z.last_visit END", p)
+                # files downloaded from the site
+                self.run(f"MATCH (p:Page)-[e:DOWNLOADED]->(f:File) WHERE {w} MATCH (z:Page {{url: $z}}) "
+                         "MERGE (z)-[n:DOWNLOADED]->(f) SET n.timestamp = e.timestamp, n.profile = e.profile", p)
+                # navigations from / to other sites (navigations inside the site collapse away)
+                self.run(f"MATCH (a:Page)-[e:NAVIGATED_TO]->(p:Page) WHERE {w} AND NOT (a.domain = $d OR a.domain ENDS WITH $dot) "
+                         "MATCH (z:Page {url: $z}) MERGE (a)-[n:NAVIGATED_TO {visit_id: e.visit_id}]->(z) "
+                         "SET n.timestamp = e.timestamp, n.transition = e.transition, n.profile = e.profile", p)
+                self.run(f"MATCH (p:Page)-[e:NAVIGATED_TO]->(b:Page) WHERE {w} AND NOT (b.domain = $d OR b.domain ENDS WITH $dot) "
+                         "MATCH (z:Page {url: $z}) MERGE (z)-[n:NAVIGATED_TO {visit_id: e.visit_id}]->(b) "
+                         "SET n.timestamp = e.timestamp, n.transition = e.transition, n.profile = e.profile", p)
+                # when the site was used (a visit that opened it), without which page
+                self.run(f"MATCH (p:Page)-[e:OPENED]->(p) WHERE {w} MATCH (z:Page {{url: $z}}) "
+                         "MERGE (z)-[n:OPENED {visit_id: e.visit_id}]->(z) "
+                         "SET n.timestamp = e.timestamp, n.transition = e.transition, n.profile = e.profile", p)
             self.run(f"MATCH (p:Page) WHERE {w} DETACH DELETE p", p)
-        return counts
+        return {**counts, "kept_trace": bool(keep_trace and counts["pages"])}
 
-    def forget_site(self, domain: str, confirm: str = "") -> dict:
+    def forget_site(self, domain: str, confirm: str = "", keep_trace: bool = True) -> dict:
         """Remove everything stored about one site (and its subdomains): pages with their visits, saved tabs,
         notes, reminders and saved AI-thread text. Two steps: without `confirm` it only returns a preview and a
         code; the deletion happens only when called again with that code (and nothing changed meanwhile).
-        Downloaded files and searches stay. It cannot add or change history, only remove it."""
+        Downloaded files and searches stay. It cannot add or change history, only remove it.
+        keep_trace (default): one placeholder page keeps the site's downloads, visit times and links to other
+        sites, so "where did this file come from?" still answers with the site."""
         d = self._site_key(domain)
         if not d:
             return {"error": f"'{domain}' is not a single site. Give a domain like mail.google.com or localhost."}
@@ -2126,12 +2156,15 @@ class Graph:
             sample = self.run(f"MATCH (p:Page) WHERE {self._SITE_MATCH} RETURN p.title AS title, p.url AS url "
                               "ORDER BY p.last_visit DESC LIMIT 5", {"d": d, "dot": "." + d})
             out = {"site": d, "would_delete": counts, "examples": [_clip(r["title"]) or r["url"] for r in sample],
+                   "keeps": (f"one placeholder page '{'local files' if d == 'file:' else d} · forgotten' (tag 'forgotten') with "
+                             "the site's downloads, visit times and links to other sites" if keep_trace
+                             else "nothing: every trace of the site goes"),
                    "confirm": code,
                    "next": "Show this to the user. Only if they say yes, call forget_site again with this confirm code."}
             if confirm:
                 out["note"] = "That code is not valid (wrong, or the data changed since the preview): this is a new preview."
             return out
-        return {"site": d, "deleted": self._forget_site(d)}
+        return {"site": d, "deleted": self._forget_site(d, keep_trace=keep_trace)}
 
     def purge_blocked(self, policy: dict | None = None) -> dict:
         """Apply the privacy blocklist retroactively: forget every stored site that is blocked now."""
@@ -2141,7 +2174,7 @@ class Graph:
         blocked = [d for d in domains if is_blocked_url(f"http://{d}/", pol)]
         out = {"domains": blocked, "pages": 0, "tabs": 0, "notes": 0}
         for d in blocked:
-            c = self._forget_site(d)
+            c = self._forget_site(d, keep_trace=False)       # blocked = never stored, not even a placeholder
             out["pages"] += c["pages"]
             out["tabs"] += c["saved_tabs"]
             out["notes"] += c["notes_and_reminders"]
