@@ -129,7 +129,7 @@ UPSERT_NAVIGATIONS = """
 UNWIND $rows AS r
 MATCH (a:Page {url: r.src}), (b:Page {url: r.dst})
 MERGE (a)-[e:NAVIGATED_TO {visit_id: r.visit_id}]->(b)
-SET e.timestamp = r.timestamp, e.transition = r.transition,
+SET e.timestamp = r.timestamp, e.transition = r.transition, e.title = coalesce(r.title, e.title),
     e.profile = CASE WHEN r.profile IS NOT NULL AND r.profile <> '' THEN r.profile ELSE e.profile END
 """
 
@@ -140,7 +140,7 @@ UPSERT_OPENS = """
 UNWIND $rows AS r
 MATCH (p:Page {url: r.url})
 MERGE (p)-[o:OPENED {visit_id: r.visit_id}]->(p)
-SET o.timestamp = r.timestamp, o.transition = r.transition, o.profile = r.profile
+SET o.timestamp = r.timestamp, o.transition = r.transition, o.profile = r.profile, o.title = coalesce(r.title, o.title)
 """
 
 UPSERT_FILES = """
@@ -284,7 +284,7 @@ ORDER BY downloaded_at DESC, size(urls) DESC, ts DESC
 EXPORT_NAVIGATIONS = """
 MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
 RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain, a.last_visit AS src_last_visit,
-       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
+       b.url AS dst, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
        e.timestamp AS timestamp, e.transition AS transition,
        e.profile AS profile, e.visit_id AS visit_id
 ORDER BY e.timestamp DESC
@@ -293,8 +293,9 @@ LIMIT $limit
 
 EXPORT_OPENS = """
 MATCH (b:Page)-[e:OPENED]->(b)
-RETURN b.url AS src, b.title AS src_title, b.domain AS src_domain, b.last_visit AS src_last_visit,
-       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
+RETURN b.url AS src, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS src_title,
+       b.domain AS src_domain, b.last_visit AS src_last_visit,
+       b.url AS dst, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS dst_title, b.domain AS dst_domain, b.last_visit AS dst_last_visit,
        e.timestamp AS timestamp, e.transition AS transition,
        e.profile AS profile, e.visit_id AS visit_id
 ORDER BY e.timestamp DESC
@@ -430,7 +431,7 @@ TIMELINE_NAVIGATIONS = """
 MATCH (a:Page)-[e:NAVIGATED_TO]->(b:Page)
 WHERE e.timestamp >= $start AND e.timestamp < $end
 RETURN a.url AS src, a.title AS src_title, a.domain AS src_domain,
-       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain,
+       b.url AS dst, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS dst_title, b.domain AS dst_domain,
        e.timestamp AS ts, e.profile AS profile, e.visit_id AS visit_id
 ORDER BY ts
 LIMIT $max_rows
@@ -439,8 +440,8 @@ LIMIT $max_rows
 TIMELINE_OPENS = """
 MATCH (b:Page)-[e:OPENED]->(b)
 WHERE e.timestamp >= $start AND e.timestamp < $end
-RETURN b.url AS src, b.title AS src_title, b.domain AS src_domain,
-       b.url AS dst, b.title AS dst_title, b.domain AS dst_domain,
+RETURN b.url AS src, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS src_title, b.domain AS src_domain,
+       b.url AS dst, CASE WHEN coalesce(e.title, '') <> '' THEN e.title ELSE b.title END AS dst_title, b.domain AS dst_domain,
        e.timestamp AS ts, e.profile AS profile, e.visit_id AS visit_id
 ORDER BY ts
 LIMIT $max_rows

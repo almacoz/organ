@@ -153,8 +153,8 @@ History layer — written only by `sync`, read-only for agents
   (:Page   {url, title, domain, last_visit})
   (:File   {uid, filename, path, mime_type, downloaded_at, source_url})
   (:Search {term, last_used})
-  (:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition}]->(:Page)
-  (:Page)-[:OPENED {visit_id, timestamp, transition, profile}]->(same Page)   # a visit with no page before it: new tab, typed URL, bookmark
+  (:Page)-[:NAVIGATED_TO {visit_id, timestamp, transition, profile, title}]->(:Page)
+  (:Page)-[:OPENED {visit_id, timestamp, transition, profile, title}]->(same Page)   # a visit with no page before it: new tab, typed URL, bookmark
   (:Page)-[:DOWNLOADED   {timestamp}]->(:File)
   (:Search)-[:RESULTED_IN]->(:Page)                       -- the results page of that query
   (:SyncState {source, last_visit_id})                     -- incremental sync watermark
@@ -312,6 +312,8 @@ database, and `"--read-only"` after it to disable the memory tools.
 | `forget_site(domain, confirm)` 🗑️ | *Forget everything about Gmail / my localhost tests.* Removes one site (and subdomains): pages with their visits, saved tabs, notes, reminders. Always two calls: a preview with a `confirm` code, then the deletion with that code, only after the user said yes. Files and searches stay. |
 
 `what_was_i_doing`, `suggest_resume`, `list_open_loops` and `group_open_loops` take an optional `profile` (e.g. `"Work"`); sessions and trails never join visits from different profiles.
+Each visit keeps the page title it had in its own profile, so one URL shared by two accounts (`mail.google.com/mail/u/0/`) shows each account its own title.
+The extension's **Open dashboard** button opens `http://127.0.0.1:47811/?profile=…`, which shows only that Chrome profile; without `profile` the dashboard shows every profile.
 
 **Prompts:** `reconstruct_research(topic)`, `where_did_this_come_from(filename)`, `daily_review(day)`, `morning_nudge()`.
 **Resource:** `browsergraph://schema`.
@@ -385,7 +387,7 @@ duplicate edges.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 64 tests, ~5 s, all on generated fake history
+pytest -q          # 65 tests, ~5 s, all on generated fake history
 ```
 
 They cover:

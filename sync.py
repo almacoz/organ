@@ -390,13 +390,14 @@ def sync_source(src: Source, graph, *, full: bool = False, log: Callable[[str], 
                     navs.append({
                         "src": from_url, "dst": url,
                         "visit_id": f"{src.key}:{r['visit_id']}",
-                        "profile": src.key,
+                        "profile": src.key, "title": r["title"] or "",
                         "timestamp": chrome_to_unix(r["visit_time"]),
                         "transition": transition_name(r["transition"]),
                     })
                 elif not from_url:                    # new tab, typed URL, bookmark, link from another app
                     opens.append({
                         "url": url, "visit_id": f"{src.key}:{r['visit_id']}", "profile": src.key,
+                        "title": r["title"] or "",
                         "timestamp": chrome_to_unix(r["visit_time"]),
                         "transition": transition_name(r["transition"]),
                     })

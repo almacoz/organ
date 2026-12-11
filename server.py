@@ -45,7 +45,7 @@ class _State:
     sync_every: float = 0          # seconds; 0 = never sync from the server
     last_sync: float = 0.0
     version: int = 0               # bumped whenever the graph may have changed (sync, saved tabs, ...)
-    page_cache: tuple = (-1, 0.0, b"")   # (version, built_at, html): switching EN/ES must not rebuild it
+    page_cache: dict = {}                # profile -> (version, built_at, html): switching EN/ES must not rebuild it
     log = staticmethod(lambda msg: print(msg, file=sys.stderr))
 
 
@@ -129,14 +129,20 @@ class Handler(BaseHTTPRequestHandler):
                 html = demo.read_text(encoding="utf-8")
                 body = html.encode()
             else:
-                ver, built, cached = _State.page_cache
+                # ?profile=ext:... (sent by the extension's "Open dashboard") shows only that browser profile,
+                # so one Google account never sees another account's stories. No parameter: every profile.
+                want = (parse_qs(self.path.partition("?")[2]).get("profile", [""])[0] or "").strip()[:80]
+                ver, built, cached = _State.page_cache.get(want, (-1, 0.0, b""))
                 if ver == _State.version and time.time() - built < 120 and cached:
                     body = cached              # same data: the language is applied in the page itself
                 else:
                     from viewer import render_html
                     with open_graph(_State.db, read_only=True) as g:
-                        body = render_html(g.export_graph(), title="Organ").encode()
-                    _State.page_cache = (_State.version, time.time(), body)
+                        prof = g._ext_profile_map().get(want, "") if want.startswith("ext:") else want
+                        label = g._profile_labels().get(prof, "") if prof else ""
+                        title = f"Organ · {label}" if label else "Organ"
+                        body = render_html(g.export_graph(profile=prof), title=title).encode()
+                    _State.page_cache[want] = (_State.version, time.time(), body)
         except GraphLockedError as exc:
             return self._send(503, {"error": str(exc)})
         self.send_response(200)

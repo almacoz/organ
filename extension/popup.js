@@ -181,7 +181,10 @@ $("btn-park").addEventListener("click", async () => {
 $("pin-chk").addEventListener("change", () => {
   $("confirm-text").innerHTML = T.confirm(lastCount.closable + ($("pin-chk").checked ? lastCount.pinned : 0));
 });
-$("btn-dash").addEventListener("click", () => chrome.tabs.create({ url: `http://127.0.0.1:47811/?lang=${BG_LANG}` }));
+$("btn-dash").addEventListener("click", async () => {
+  const pid = await bgProfileId();     // this Chrome profile only: other accounts stay out of its dashboard
+  chrome.tabs.create({ url: `http://127.0.0.1:47811/?lang=${BG_LANG}` + (pid ? `&profile=${encodeURIComponent(pid)}` : "") });
+});
 $("btn-park-no").addEventListener("click", () => { $("confirm").hidden = true; });
 $("btn-park-yes").addEventListener("click", async () => {
   $("confirm").hidden = true;

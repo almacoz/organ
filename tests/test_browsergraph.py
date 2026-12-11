@@ -1202,3 +1202,23 @@ def test_forget_site_keeps_a_trace_for_downloads_and_links(writable):
         assert g.run("MATCH (z:Page {forgotten: true})-[:TAGGED]->(:Tag {name: 'forgotten'}) RETURN count(z) AS n")[0]["n"] == 1
         again = g.forget_site("mail.google.com")                              # the placeholder itself is not "stored data"
         assert again.get("nothing_stored")
+
+
+def test_same_url_in_two_accounts_keeps_each_title_and_profile_filter(tmp_path):
+    """mail.google.com/mail/u/0/ is one URL for every account: each profile must see its own title."""
+    import time as _t
+    now = int(_t.time())
+    inbox = "https://mail.google.com/mail/u/0/"
+    with open_graph(tmp_path / "two.rl") as g:
+        g.upsert_pages([{"url": inbox, "title": "Inbox - b@example.com", "domain": "mail.google.com", "last_visit": now}])
+        g.upsert_opens([
+            {"url": inbox, "visit_id": "chrome:Profile 1:1", "profile": "chrome:Profile 1", "title": "Inbox - a@example.com",
+             "timestamp": now - 7200, "transition": "typed"},
+            {"url": inbox, "visit_id": "chrome:Profile 2:1", "profile": "chrome:Profile 2", "title": "Inbox - b@example.com",
+             "timestamp": now - 60, "transition": "typed"},
+        ])
+        one = g.export_graph(profile="chrome:Profile 1")
+        both = g.export_graph()
+    blob_one, blob_both = str(one), str(both)
+    assert "a@example.com" in blob_one and "b@example.com" not in blob_one
+    assert "a@example.com" in blob_both and "b@example.com" in blob_both
