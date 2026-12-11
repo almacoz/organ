@@ -479,7 +479,7 @@ def open_pages(urls: list[str], title: str = "Organ", profile: str = "") -> dict
     """Open pages in the user's browser, e.g. "load my session about X" the next day. Find the URLs first with
     trace_research_session / find_searches / recall / what_was_i_doing, then call this once with them.
 
-    The browser extension opens them within about a minute, in one collapsed tab group and UNLOADED (they use
+    The browser extension opens them within about 30 seconds, in one collapsed tab group and UNLOADED (they use
     memory only when clicked). Needs the Organ bridge running (start.sh). At most 60 http(s) pages.
 
     Args:
@@ -493,7 +493,7 @@ def open_pages(urls: list[str], title: str = "Organ", profile: str = "") -> dict
     with open_graph(read_only=False) as g:
         res = g.queue_command("open", {"urls": pages, "title": str(title or "Organ")[:40]}, profile)
     return {"queued": res["id"], "pages": len(pages),
-            "note": "The extension opens them within about a minute, unloaded, in a collapsed group."}
+            "note": "The extension opens them within about 30 seconds, unloaded, in a collapsed group."}
 
 
 def clear_chrome_history(urls: list[str] | None = None, domains: list[str] | None = None,

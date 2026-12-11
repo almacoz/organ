@@ -925,6 +925,13 @@ def _secs(v: Any) -> int:
     return int(x) if x > 1e9 else 0        # anything before 2001 is not a real timestamp
 
 
+# Which Chrome profile each extension id belongs to changes only when tabs are saved, but computing it scans
+# every visit of the saved tabs' pages (~1 s on a big graph). The bridge is a long-lived process: keep it
+# for a couple of minutes, and drop it whenever tabs are saved or adopted.
+_EXT_MAP_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_EXT_MAP_TTL = 120.0
+
+
 class Graph:
     """Thin, typed facade over one Relate connection."""
 
@@ -994,11 +1001,18 @@ class Graph:
         cached = getattr(self, "_ext_map_cache", None)
         if cached is not None:
             return cached
+        key = getattr(self, "_db_key", "")
+        hit = _EXT_MAP_CACHE.get(key)
+        if key and hit and time.time() - hit[0] < _EXT_MAP_TTL:
+            self._ext_map_cache = hit[1]
+            return hit[1]
         best: dict[str, str] = {}
         for r in self.run(EXT_PROFILE_MATCHES):
             ext_id, cp = r.get("ext_id") or "", r.get("chrome_profile") or ""
             if ext_id and cp and ext_id not in best:
                 best[ext_id] = cp
+        if key:
+            _EXT_MAP_CACHE[key] = (time.time(), best)
         self._ext_map_cache = best
         return best
 
@@ -1997,6 +2011,7 @@ class Graph:
         if not (ext_profile.startswith("ext:") and from_profile.startswith("ext:")) or ext_profile == from_profile:
             return {"error": "bad profile"}
         self._ext_map_cache = None
+        _EXT_MAP_CACHE.pop(getattr(self, "_db_key", ""), None)
         rows = self.run("MATCH (t:Tab {profile: $old}) SET t.profile = $new RETURN count(t) AS n",
                         {"old": from_profile, "new": ext_profile})
         return {"adopted": int(rows[0]["n"]) if rows else 0}
@@ -2195,6 +2210,7 @@ class Graph:
         Tabs on a blocked domain (privacy.py: password managers, banks, ...) are neither stored nor closed."""
         now = int(time.time() if now is None else now)
         self._ext_map_cache = None
+        _EXT_MAP_CACHE.pop(getattr(self, "_db_key", ""), None)
         prof = (profile or "").strip()
         rows, skipped, blocked, seen, snaps = [], 0, 0, set(), []
         for t in tabs:
@@ -2682,6 +2698,7 @@ def open_graph(path: str | os.PathLike | None = None, *, read_only: bool = False
     conn = _connect(db_path, read_only)
     try:
         graph = Graph(conn)
+        graph._db_key = str(db_path)
         if not read_only:
             graph.ensure_schema()
         yield graph

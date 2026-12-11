@@ -7,7 +7,7 @@ const NUDGE_MIN = 5;       // ask the bridge what deserves a reminder (cheap: ~6
 function schedule() {
   chrome.alarms.create("snapshot", { delayInMinutes: 0.2, periodInMinutes: SNAPSHOT_MIN });
   chrome.alarms.create("nudge", { delayInMinutes: 1, periodInMinutes: NUDGE_MIN });
-  chrome.alarms.create("commands", { delayInMinutes: 0.5, periodInMinutes: 1 });   // what the agent asked for
+  chrome.alarms.create("commands", { delayInMinutes: 0.5, periodInMinutes: 0.5 });   // what the agent asked for (30 s: Chrome's minimum)
 }
 chrome.runtime.onInstalled.addListener(schedule);
 chrome.runtime.onStartup.addListener(schedule);
@@ -47,7 +47,11 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   try {
     if (alarm.name === "snapshot") await bgSnapshot(false);
     if (alarm.name === "nudge") await pollNudges();
-    if (alarm.name === "commands") await bgPollCommands();
+    if (alarm.name === "commands") {
+      const r = await bgPollCommands();
+      if (r.waiting) return setBadge("!");                  // a confirmation is waiting: say so now
+      if (!r.opened) return;                                // nothing new: skip the heavier badge refresh
+    }
     await refreshBadge();
   } catch (e) {
     await chrome.action.setBadgeBackgroundColor({ color: "#9ca3af" });
